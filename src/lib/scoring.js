@@ -1,18 +1,76 @@
 // Pure scoring logic (no DB access) so it is easy to test and reuse.
 //
-// Method:
-//  - For each contestant and criterion, average the scores from every judge who scored it.
-//  - A criterion contributes (average × weight) points out of (maxScore × weight) possible.
-//  - Event and overall totals are sums of their criteria; percent = points / possible.
-//  - A criterion nobody has scored yet contributes 0 points, so rankings are provisional until
-//    `completeness` reaches 1.
-//  - Contestants are ranked within their age group by total points; ties share a rank.
+// Method (ported from the old-scorecard prototype, extended to several judges):
+//  - For each contestant and score criterion, average the scores from every judge who scored it.
+//  - A category's result is Σ(average × criterion weight) ÷ Σ(max × criterion weight). With the usual
+//    single score per category this is average ÷ max. The average uses only the judges who scored
+//    it; a criterion no judge has scored yet counts as 0.
+//  - A compulsory category is worth (result × its weight) points, so a 9.5 average out of 10 in a
+//    category weighted 25% earns 23.75 points.
+//  - A contestant's total is the sum over the compulsory categories offered in their division; the
+//    possible total is the sum of those categories' weights (100 when the weights add up to 100%).
+//  - Contestants are ranked within their division by total points (to 2 decimal places); ties share
+//    a rank. Totals are provisional until `completeness` reaches 1.
+//  - Optional events don't count toward the total. Each one is ranked separately among the
+//    contestants who entered it, within each division, by its result.
 
-const round = (n, places = 2) => Math.round(n * 10 ** places) / 10 ** places;
+import { isValidScore, roundTo, scaleOf } from "./scales.js";
+import { COMPULSORY, OPTIONAL, appliesToDivision, scoresContestantIn } from "./sheet.js";
 
+const NO_DIVISION = "none";
+
+function rankBy(list, value) {
+  list.sort((a, b) => value(b) - value(a));
+  list.forEach((row, i) => {
+    row.rank = i > 0 && value(row) === value(list[i - 1]) ? list[i - 1].rank : i + 1;
+  });
+  return list;
+}
+
+function categoryResult(event, valuesByCriterion, judgeCount) {
+  let earned = 0;
+  let possible = 0;
+  let entered = 0;
+  let outOfRange = 0;
+  const criteria = event.criteria.map((c) => {
+    const values = valuesByCriterion.get(c.id) ?? [];
+    entered += values.length;
+    outOfRange += values.filter((v) => !isValidScore(v, scaleOf(c))).length;
+    const average = values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+    earned += (average ?? 0) * c.weight;
+    possible += c.maxScore * c.weight;
+    return {
+      criterionId: c.id,
+      name: c.name,
+      maxScore: c.maxScore,
+      weight: c.weight,
+      average: average === null ? null : roundTo(average, 2),
+      judgesScored: values.length,
+    };
+  });
+  const fraction = possible > 0 ? earned / possible : 0;
+  return {
+    eventId: event.id,
+    name: event.name,
+    kind: event.kind,
+    weight: event.weight,
+    fraction,
+    percent: roundTo(fraction * 100, 1),
+    points: event.kind === COMPULSORY ? roundTo(fraction * event.weight, 2) : null,
+    criteria,
+    entered,
+    expected: event.criteria.length * judgeCount,
+    outOfRange,
+  };
+}
+
+/**
+ * @param events      categories in setup order, each with criteria (see src/lib/sheet.js for shapes)
+ * @param contestants registered contestants: { id, ageGroupId, enteredEventIds, ...anything else }
+ * @param scores      [{ judgeId, contestantId, criterionId, value }]
+ * @param judgeCount  judges on the pageant
+ */
 export function computeResults({ events, contestants, scores, judgeCount }) {
-  const criteria = events.flatMap((e) => e.criteria.map((c) => ({ ...c, eventId: e.id })));
-
   // contestantId -> criterionId -> number[]
   const byContestant = new Map();
   for (const s of scores) {
@@ -22,68 +80,55 @@ export function computeResults({ events, contestants, scores, judgeCount }) {
     m.get(s.criterionId).push(s.value);
   }
 
-  const expectedScores = criteria.length * judgeCount;
+  const compulsory = events.filter((e) => e.kind === COMPULSORY);
+  const optional = events.filter((e) => e.kind === OPTIONAL);
 
   const rows = contestants.map((contestant) => {
-    const m = byContestant.get(contestant.id) ?? new Map();
-    let totalPoints = 0;
-    let totalPossible = 0;
-    let entered = 0;
-
-    const eventResults = events.map((event) => {
-      let points = 0;
-      let possible = 0;
-      const criterionResults = event.criteria.map((c) => {
-        const values = m.get(c.id) ?? [];
-        entered += values.length;
-        const average = values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
-        const p = (average ?? 0) * c.weight;
-        points += p;
-        possible += c.maxScore * c.weight;
-        return {
-          criterionId: c.id,
-          name: c.name,
-          maxScore: c.maxScore,
-          weight: c.weight,
-          average: average === null ? null : round(average),
-          judgesScored: values.length,
-        };
-      });
-      totalPoints += points;
-      totalPossible += possible;
-      return {
-        eventId: event.id,
-        name: event.name,
-        points: round(points),
-        possible: round(possible),
-        percent: possible ? round((points / possible) * 100, 1) : 0,
-        criteria: criterionResults,
-      };
-    });
-
+    const values = byContestant.get(contestant.id) ?? new Map();
+    const categories = compulsory
+      .filter((e) => appliesToDivision(e, contestant.ageGroupId))
+      .map((e) => categoryResult(e, values, judgeCount));
+    const totalPoints = categories.reduce((sum, c) => sum + c.fraction * c.weight, 0);
+    const totalPossible = categories.reduce((sum, c) => sum + c.weight, 0);
+    const entered = categories.reduce((sum, c) => sum + c.entered, 0);
+    const expected = categories.reduce((sum, c) => sum + c.expected, 0);
+    const optionalResults = optional
+      .filter((e) => scoresContestantIn(e, contestant))
+      .map((e) => categoryResult(e, values, judgeCount));
     return {
       contestant,
-      events: eventResults,
-      totalPoints: round(totalPoints),
-      totalPossible: round(totalPossible),
-      percent: totalPossible ? round((totalPoints / totalPossible) * 100, 1) : 0,
-      completeness: expectedScores ? Math.min(1, entered / expectedScores) : 0,
+      categories,
+      optional: optionalResults,
+      totalPoints: roundTo(totalPoints, 2),
+      totalPossible: roundTo(totalPossible, 2),
+      percent: totalPossible ? roundTo((totalPoints / totalPossible) * 100, 1) : 0,
+      completeness: expected ? Math.min(1, entered / expected) : 0,
+      outOfRange: categories.reduce((sum, c) => sum + c.outOfRange, 0),
     };
   });
 
-  // Rank within age group.
   const groups = new Map();
   for (const row of rows) {
-    const key = row.contestant.ageGroupId ?? "none";
+    const key = row.contestant.ageGroupId ?? NO_DIVISION;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
-  for (const list of groups.values()) {
-    list.sort((a, b) => b.totalPoints - a.totalPoints);
-    list.forEach((row, i) => {
-      row.rank = i > 0 && row.totalPoints === list[i - 1].totalPoints ? list[i - 1].rank : i + 1;
-    });
-  }
+  for (const list of groups.values()) rankBy(list, (r) => r.totalPoints);
 
-  return { rows, groups };
+  // Optional events: per event, per division, entrants ranked by result.
+  const optionalStandings = optional.map((event) => {
+    const byDivision = new Map();
+    for (const row of rows) {
+      const result = row.optional.find((r) => r.eventId === event.id);
+      if (!result) continue;
+      const key = row.contestant.ageGroupId ?? NO_DIVISION;
+      if (!byDivision.has(key)) byDivision.set(key, []);
+      byDivision.get(key).push({ contestant: row.contestant, result, percent: result.percent });
+    }
+    // Rank on the result itself; the 1-decimal percent is only for display.
+    for (const list of byDivision.values()) rankBy(list, (r) => roundTo(r.result.fraction, 9));
+    return { event, groups: byDivision };
+  });
+
+  return { rows, groups, optionalStandings };
 }

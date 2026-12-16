@@ -15,7 +15,7 @@ export default function Tabs({ tabs }) {
               <Link
                 href={t.href}
                 aria-current={active ? "page" : undefined}
-                className={`block whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium ${
+                className={`flex min-h-11 items-center whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium ${
                   active
                     ? "border-plum-700 text-plum-800"
                     : "border-transparent text-stone-500 hover:border-stone-300 hover:text-stone-800"

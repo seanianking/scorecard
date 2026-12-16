@@ -1,10 +1,12 @@
 # Scorecard
 
-Pageant management for directors, contestants and judges.
+Pageant management and tabulation for directors, contestants and judges, built tablet-first so judges can score through a patchy venue connection.
 
-- **Directors** create a pageant and define its age groups, bio questions, events and weighted judging criteria. They invite contestants and judges by link, move the pageant through its stages, and publish results.
-- **Contestants** accept an invite, upload a photo, choose an age group they're eligible for (checked against their date of birth on the event date), and answer the bio questions. After results are published they see their placement, scores and anonymized judge feedback.
-- **Judges** score each contestant event by event (0 to the criterion's max) and leave written feedback. They see the contestant's photo, number and bio while scoring, so they can confirm they have the right person on stage or in an interview.
+- **Directors** start a pageant from a template, then set up its divisions, bio questions, categories (each worth a share of the total), optional events, score ranges, required checklists and canned comments. They invite contestants and judges by link, register walk-ins themselves, move the pageant through its stages, and publish results.
+- **Contestants** accept an invite, upload a photo, choose a division they're eligible for (checked against their date of birth on the event date), enter any optional events, and answer the bio questions. After results are published they see their placement, scores and anonymized judge feedback.
+- **Judges** score each contestant category by category on a tablet, tick the required checklist, and leave written feedback. They see the contestant's photo, number and bio while scoring, so they can confirm they have the right person on stage or in an interview. The score sheet keeps working when the connection drops.
+
+What's built and what's next: [ROADMAP.md](ROADMAP.md) (numbered items, so "item 4" always means the same thing). Background research on Hello Tiara and Tally Genie: [docs/research/competitors.md](docs/research/competitors.md).
 
 ## Getting started
 
@@ -16,22 +18,72 @@ npm run db:seed        # optional demo pageant
 npm run dev
 ```
 
-The seed creates a demo pageant that is mid-judging. Every demo account's password is `password123`:
+The seed creates a demo pageant from the **Natural** template that is mid-judging: eight divisions, four weighted categories with checklists and canned comments, three optional events, seven contestants (two of them walk-ins with no account), two judges and some scores and feedback. Running it again replaces the demo pageant and leaves everything else alone. It refuses to run when `NODE_ENV=production`. Every demo account's password is `password123`:
 
 | Role       | Email                  |
 | ---------- | ---------------------- |
 | Director   | `director@example.com` |
 | Judge      | `judge1@example.com`, `judge2@example.com` |
-| Contestant | `ava@example.com`, `zoe@example.com`, … |
+| Contestant | `ava@example.com`, `mia@example.com`, `zoe@example.com`, `lily@example.com`, `grace@example.com` |
 
 ## Pageant lifecycle
 
 | Status           | What's allowed |
 | ---------------- | -------------- |
 | **Setup**        | Director configures everything. Judges can accept invites. |
-| **Registration** | Contestants accept invites and register or edit their entry. Needs at least one age group. |
-| **Judging**      | Registration is locked. Judges enter scores and feedback. Needs at least one criterion. |
+| **Registration** | Contestants accept invites and register or edit their entry. Needs at least one division. |
+| **Judging**      | Contestants can no longer register themselves. Judges enter scores and feedback. Needs a setup with no errors (see [Setup checks](#setup-checks)). |
 | **Complete**     | Scores are locked. The director can publish results to contestants. |
+
+Directors can register walk-in contestants on the **Register** tab in any status except Complete.
+
+## Setting up a pageant
+
+### Templates
+
+The **New pageant** page starts from one of four templates. Everything a template adds can be edited afterwards.
+
+| Template        | Starts with |
+| --------------- | ----------- |
+| **Natural**     | Based on the All American Girl comment sheet: Interview/Playtime, Personal Introduction, Casual Wear and Party Wear/Formal Wear (25% each), with Liberty Girl, Fun Fashion and Talent as optional events. Eight divisions from Baby Miss to Miss. |
+| **Glitz**       | Beauty/Formal Wear and Outfit of Choice (50% each), with Photogenic, Talent and Theme Wear as optional events. |
+| **Scholarship** | Private Interview, Talent (30% each), Evening Gown and On-Stage Question (20% each), with Photogenic as an optional event. Junior Teen, Teen and Miss divisions. |
+| **Blank**       | Nothing: add your own divisions, categories and optional events. |
+
+Every template except Blank also adds an optional **Bio** question, and every pageant gets the 8 general canned comments. The weights and comments in the Glitz and Scholarship templates are placeholders, not any organization's official scoring. See [src/lib/templates.js](src/lib/templates.js).
+
+### Divisions
+
+Divisions (such as Tiny Miss or Teen) group contestants for ranking. Ages are optional: a division can have a minimum age, a maximum age, both or neither. Contestants registering themselves only see divisions they're old enough for on the event date. A division with no ages takes anyone. Deleting a division moves its contestants to "No division" and removes it from any category that was limited to it.
+
+### Categories and optional events
+
+- A **category** (such as Casual Wear) is compulsory: every contestant in the divisions it applies to is scored in it, and it counts toward the overall total. Each category has a **weight**, its percentage of the total. Weights should add up to 100%.
+- An **optional event** (such as Talent or Photogenic) is only scored for contestants who entered it at registration. It has no weight, doesn't count toward the overall total, and is ranked separately.
+- A category or optional event applies to **all divisions** or to the divisions you pick.
+- **Score range.** Each category has a minimum, maximum and step, for example 1 to 10 in steps of 0.1. New categories use the pageant's default range (1 to 10 by 0.1 unless changed), and **Apply to all categories** copies the default to every category. A range can't be changed in a way that would leave scores already given outside it. A category usually has one score; it can have several sub-scores, each with its own range and weight.
+- **Required checklist.** Things the judge ticks off while watching, such as "Stopped at 1st X" or "Name, Age, Where from?". Ticks are saved with the judge's sheet.
+- **Canned comments.** Each category can have its own list of canned comments (see below).
+
+### Setup checks
+
+The Overview and Categories pages list problems with the setup. **Errors** stop the pageant moving to Judging or Complete: no compulsory category with a score, compulsory categories that are all worth 0%, or a score range that doesn't work (for example a max below the min, or a step that doesn't divide the range evenly). **Warnings** don't block anything: weights that don't add up to 100%, a category with no score, a category worth 0%, a category offered in no division, or a division with no compulsory category. See [src/lib/setup-checks.js](src/lib/setup-checks.js).
+
+## Canned comments
+
+There are two kinds of canned comment list:
+
+- the **general list** on the **Quick comments** tab, offered in every category. Every new pageant starts with 8 suggested comments, such as "Love the dress!" or "Over time on walk." Directors can edit, reorder, delete or add to them, and **Add suggested comments** restores any that were removed.
+- a list **for each category**, edited on that category's card on the **Categories** tab. Templates fill these in, such as "Work on your turns" for Casual Wear.
+
+Limits apply to each list separately: up to 50 comments per list, 200 characters each.
+
+On the score sheet, judges pick from a **Quick add a comment** dropdown above each category's comment box. It lists that category's comments first, then the general ones. The first pick fills the comment box, and each later pick is appended on a new line. Comments already used are marked with ✓ but can be picked again. Judges can still type and edit freely. See [src/lib/quick-comments.js](src/lib/quick-comments.js).
+
+## Registration
+
+- **Self-registration.** Contestants open an invite link, create an account, and fill in their date of birth, division, bio answers, photo and any optional events offered in their division.
+- **Walk-ins.** On the **Register** tab, the director registers a contestant who has no account: name, division, optional date of birth, bio answers and optional events, then a photo if they have one. Walk-ins show as "Walk-in (no account)" wherever an email would be. The next contestant number is assigned automatically.
 
 ## Contestant photos
 
@@ -42,15 +94,28 @@ The seed creates a demo pageant that is mid-judging. Every demo account's passwo
 - Files are stored in `UPLOAD_DIR` (default `./uploads/photos`, git-ignored), never under `public/`. They're served only through `/api/photos/[contestantId]`, which returns 404 to anyone other than the pageant's director, its judges, or the contestant.
 - A photo file is deleted when it's replaced or removed, or when its contestant or pageant is deleted.
 
-## Quick comments
+## The judge's score sheet
 
-Directors manage a list of canned comments on the **Quick comments** tab, such as "Love the dress!" or "Over time on walk." Every new pageant starts with 8 suggested defaults, which directors can edit, reorder, delete or add to. **Add suggested comments** restores any defaults that were removed. Limits: 50 comments per pageant, 200 characters each.
+Judges see contestants in stage order (division, then number) with their photo and number. They can focus on one category and step through contestants with large **Previous** and **Next** buttons, or open a contestant's whole sheet. Scores are entered by tapping a whole number and then a decimal, or by typing.
 
-On the scoring sheet, judges pick from a **Quick add a comment** dropdown. The first pick fills the feedback box, and each later pick is appended on a new line. Comments already used are marked with ✓ but can be picked again. Judges can still type and edit freely. See [src/lib/quick-comments.js](src/lib/quick-comments.js).
+**Offline behaviour.** Every change is saved on the tablet first (in the browser's local storage) and then synced to the server automatically: shortly after each change, when the connection comes back, when the page becomes visible again, and on a retry timer. A badge shows the state, such as "All changes saved" or "Offline: 3 changes saved on this tablet". While offline the judge can keep scoring every contestant in the pageant. Things to know:
+
+- The sheet must be **opened while online**. Once it's loaded it works without a connection, but reloading it needs the connection back.
+- Setup, registration and results **need a connection**. Only the judge's sheet works offline.
+- Unsynced changes stay on that tablet until the server has them. Don't clear the browser's data, and sign back in on the same tablet if the session expires; the changes are kept and sent afterwards.
+- If judging closes before a tablet syncs, its changes are kept on the tablet but the server refuses them.
+
+**Sync route.** The tablet sends batches to `POST /api/judge/[pageantId]/sync` (JSON, same-origin only). Each judge's section of the sheet (their scores, checklist ticks and comment for one contestant in one category) is saved as a unit with a version number that only goes up, and the newest version wins. The server checks that the judge belongs to the pageant, that judging is open, and that every score fits the category's current range, and replies per section with ok, stale (with the server's copy) or invalid. See [src/app/api/judge/[pageantId]/sync/route.js](src/app/api/judge/[pageantId]/sync/route.js) and [src/lib/sheet-sync.js](src/lib/sheet-sync.js).
 
 ## Scoring
 
-For each criterion, the contestant's score is the **average across the judges who scored it**. A criterion is worth `average × weight` points out of `maxScore × weight`. Event and overall totals are sums. Contestants are ranked **within their age group** by total points, and ties share a rank. A criterion nobody has scored yet counts as 0, so the results page shows how complete each contestant's scoring is. See [src/lib/scoring.js](src/lib/scoring.js).
+- **A category's result** is the average score across the judges who scored it, divided by the maximum, times the category's weight: `average ÷ max × weight` points. With sub-scores, each is weighted by `max × weight` before dividing. The average uses only the judges who scored that contestant; a score no judge has given yet counts as 0, so results show how complete each contestant's scoring is (and mark incomplete totals provisional).
+- **The overall total** is the sum of the category points for the compulsory categories in the contestant's division, out of the sum of their weights (100 when the weights add up to 100%).
+- **Ranking** is within each division by total points (rounded to 2 decimal places). Ties share a rank. Contestants with no division are ranked together under "No division".
+- **Optional events** are ranked separately, within each division, among the contestants who entered them, by percentage.
+- Any score outside its category's current range is flagged on the judge's sheet and in results.
+
+See [src/lib/scoring.js](src/lib/scoring.js) and [src/lib/scales.js](src/lib/scales.js).
 
 ## Project layout
 
@@ -60,8 +125,15 @@ prisma/seed.mjs             demo data (refuses to run in production)
 src/lib/auth.js             password hashing, DB-backed sessions
 src/lib/access.js           requireDirector / requireJudge / requireContestant
 src/lib/scoring.js          pure scoring and ranking logic (unit tested)
+src/lib/scales.js           score ranges: validation, formatting, tap grid (unit tested)
+src/lib/templates.js        pageant templates (unit tested)
+src/lib/setup-checks.js     setup errors and warnings (unit tested)
+src/lib/sheet.js            score sheet rules shared by tablet and server (unit tested)
+src/lib/sheet-sync.js       the tablet's offline queue (unit tested)
+src/lib/sheet-store.js      loading and saving score sheets (server only)
 src/lib/photo-processing.js image validation and re-encoding (unit tested)
 src/app/api/photos/         authorized photo delivery
+src/app/api/judge/          score sheet sync route
 src/app/actions/            server actions; every mutation re-checks role, status and ownership
 src/app/manage/[id]/        director workspace
 src/app/judge/[id]/         judge workspace
@@ -83,3 +155,4 @@ tests/                      node:test unit tests (npm test)
 - Add rate limiting to login and registration.
 - Add email delivery for invites and password resets (both are currently link-based or missing).
 - Move photo storage to a private object store (e.g. S3 with no public access). The local disk doesn't survive redeploys and isn't shared across instances. Define a retention policy for contestant photos, which may include minors.
+- Serve the app over HTTPS and install it to the Home Screen on judge tablets. Safari can clear a site's stored data (including unsynced score sheet changes) after 7 days without use otherwise. See the offline pitfalls in [ROADMAP.md](ROADMAP.md#offline-and-tablet-pitfalls).

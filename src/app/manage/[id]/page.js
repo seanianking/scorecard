@@ -3,44 +3,92 @@ import { db } from "@/lib/db";
 import { requireDirector } from "@/lib/access";
 import { toDateInput } from "@/lib/age";
 import { STATUS_INFO } from "@/lib/constants";
+import { setupChecks } from "@/lib/setup-checks";
+import { COMPULSORY, OPTIONAL } from "@/lib/sheet";
+import { loadCategories } from "@/lib/sheet-store";
 import { deletePageant, setResultsPublished, setStatus, updatePageant } from "@/app/actions/pageants";
 import PageantForm from "@/components/manage/PageantForm";
 import { DeletePageant, PublishControl, StatusControl } from "@/components/manage/OverviewControls";
-import { Badge, Panel } from "@/components/ui";
+import { Badge, Notice, Panel } from "@/components/ui";
+
+function plural(n, one, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** "just now", "3 min ago", "2 hr ago", "yesterday", "4 days ago". */
+function timeAgo(date, now) {
+  const seconds = Math.max(0, Math.round((now - date.getTime()) / 1000));
+  if (seconds < 45) return "just now";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
 
 export default async function ManageOverview({ params }) {
   const { id } = await params;
   const { pageant } = await requireDirector(id);
+  const showSync = pageant.status === "JUDGING" || pageant.status === "COMPLETE";
 
-  const [ageGroups, questions, events, criteria, registered, pendingContestants, judges, quickComments] = await Promise.all([
-    db.ageGroup.count({ where: { pageantId: id } }),
+  const [events, divisions, questions, registered, pendingContestants, judges, quickComments] = await Promise.all([
+    loadCategories(id),
+    db.ageGroup.findMany({ where: { pageantId: id }, select: { id: true, name: true } }),
     db.question.count({ where: { pageantId: id } }),
-    db.event.count({ where: { pageantId: id } }),
-    db.criterion.count({ where: { event: { pageantId: id } } }),
     db.contestant.count({ where: { pageantId: id, registeredAt: { not: null } } }),
     db.contestant.count({ where: { pageantId: id, registeredAt: null } }),
-    db.judge.count({ where: { pageantId: id } }),
-    db.quickComment.count({ where: { pageantId: id } }),
+    db.judge.findMany({
+      where: { pageantId: id },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        lastSyncedAt: true,
+        user: { select: { name: true } },
+        _count: { select: { scores: true, feedback: { where: { comment: { not: "" } } } } },
+      },
+    }),
+    // The general list judges see in every category; category comments are counted on the Categories tab.
+    db.quickComment.count({ where: { pageantId: id, eventId: null } }),
   ]);
 
+  const { errors, warnings, totalWeight } = setupChecks({ events, divisions });
+  const compulsory = events.filter((e) => e.kind === COMPULSORY);
+  const optional = events.filter((e) => e.kind === OPTIONAL);
+  const categoriesDetail = [
+    plural(compulsory.length, "category", "categories"),
+    compulsory.length ? `weights total ${totalWeight}%` : null,
+    optional.length ? plural(optional.length, "optional event") : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
   const checklist = [
-    { done: ageGroups > 0, label: "Define age groups", detail: `${ageGroups} defined`, href: "age-groups" },
-    { done: questions > 0, label: "Write bio questions", detail: `${questions} questions`, href: "questions" },
-    { done: events > 0 && criteria > 0, label: "Set up events and judging criteria", detail: `${events} events, ${criteria} criteria`, href: "events" },
+    { done: divisions.length > 0, label: "Set up divisions", detail: plural(divisions.length, "division"), href: "age-groups" },
+    { done: questions > 0, label: "Write bio questions", detail: plural(questions, "question"), href: "questions" },
+    { done: compulsory.length > 0 && errors.length === 0, label: "Set up categories and weights", detail: categoriesDetail, href: "events" },
     {
       done: quickComments > 0,
       label: "Review quick comments for judges",
-      detail: `${quickComments} comments (starts with 8 defaults; edit to suit your pageant)`,
+      detail: `${plural(quickComments, "general comment")}; each category can have its own canned comments too`,
       href: "comments",
     },
-    { done: judges > 0, label: "Invite judges", detail: `${judges} judges`, href: "people" },
+    { done: judges.length > 0, label: "Invite judges", detail: plural(judges.length, "judge"), href: "people" },
     {
       done: registered > 0,
       label: "Invite contestants",
-      detail: `${registered} registered${pendingContestants ? `, ${pendingContestants} in progress` : ""}`,
+      detail: `${registered} registered${pendingContestants ? `, ${pendingContestants} still signing up` : ""}`,
       href: "people",
     },
+    {
+      done: registered > 0,
+      label: "Register walk-ins",
+      detail: "Optional: staff can register contestants who don't have an account",
+      href: "register",
+    },
   ];
+
+  const now = Date.now();
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
@@ -55,6 +103,71 @@ export default async function ManageOverview({ params }) {
           )}
         </Panel>
 
+        {(errors.length > 0 || warnings.length > 0) && (
+          <div className="grid gap-3">
+            {errors.length > 0 && (
+              <Notice tone="red">
+                <p className="font-medium">
+                  {showSync ? "Fix these setup problems:" : "Fix these before judging can start:"}
+                </p>
+                <ul className="mt-1 list-disc pl-5">
+                  {errors.map((e) => (
+                    <li key={e}>{e}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+            {warnings.length > 0 && (
+              <Notice tone="amber">
+                <p className="font-medium">Worth checking:</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+                <p className="mt-2">
+                  <Link href={`/manage/${id}/events`} className="font-medium underline">
+                    Go to Categories
+                  </Link>
+                </p>
+              </Notice>
+            )}
+          </div>
+        )}
+
+        {showSync && (
+          <Panel
+            title="Judges"
+            description={
+              pageant.status === "JUDGING"
+                ? "Judges' tablets send scores automatically. Reload this page to see the latest."
+                : "Judging is closed."
+            }
+          >
+            {judges.length ? (
+              <ul className="-my-2 divide-y divide-stone-100">
+                {judges.map((j) => (
+                  <li key={j.id} className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-center sm:justify-between">
+                    <span className="font-medium text-stone-800">{j.user.name}</span>
+                    <span className="text-sm text-stone-500">
+                      {j.lastSyncedAt ? `Last sent scores ${timeAgo(j.lastSyncedAt, now)}` : "Hasn't sent scores yet"}
+                      {" · "}
+                      {plural(j._count.scores, "score")}, {plural(j._count.feedback, "comment")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-stone-500">
+                No judges yet.{" "}
+                <Link href={`/manage/${id}/people`} className="text-plum-700 hover:underline">
+                  Invite judges
+                </Link>
+              </p>
+            )}
+          </Panel>
+        )}
+
         <Panel title="Details">
           <PageantForm
             action={updatePageant.bind(null, id)}
@@ -66,23 +179,26 @@ export default async function ManageOverview({ params }) {
 
       <div className="grid gap-6 content-start">
         <Panel title="Setup checklist">
-          <ul className="flex flex-col gap-3">
+          <ul className="flex flex-col gap-1">
             {checklist.map((item) => (
-              <li key={item.label} className="flex items-start gap-3">
-                <span
-                  aria-hidden
-                  className={`mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-full text-xs ${
-                    item.done ? "bg-emerald-100 text-emerald-700" : "bg-stone-100 text-stone-400"
-                  }`}
+              <li key={item.label}>
+                <Link
+                  href={`/manage/${id}/${item.href}`}
+                  className="-mx-2 flex min-h-11 items-start gap-3 rounded-md px-2 py-1.5 hover:bg-stone-50"
                 >
-                  {item.done ? "✓" : "·"}
-                </span>
-                <div>
-                  <Link href={`/manage/${id}/${item.href}`} className="text-sm font-medium text-stone-800 hover:text-plum-700">
-                    {item.label}
-                  </Link>
-                  <p className="text-xs text-stone-500">{item.detail}</p>
-                </div>
+                  <span
+                    aria-hidden
+                    className={`mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-full text-xs ${
+                      item.done ? "bg-emerald-100 text-emerald-700" : "bg-stone-100 text-stone-400"
+                    }`}
+                  >
+                    {item.done ? "✓" : "·"}
+                  </span>
+                  <span>
+                    <span className="block text-sm font-medium text-stone-800">{item.label}</span>
+                    <span className="block text-xs text-stone-500">{item.detail}</span>
+                  </span>
+                </Link>
               </li>
             ))}
           </ul>

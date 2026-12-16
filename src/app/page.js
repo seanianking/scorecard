@@ -5,15 +5,15 @@ import { ButtonLink } from "@/components/ui";
 const FEATURES = [
   {
     title: "For directors",
-    body: "Create a pageant, define age groups, bio questions, events and weighted judging criteria, then invite contestants and judges with a link.",
+    body: "Start from a Natural, Glitz or Scholarship template, or a blank pageant. Set up divisions, weighted categories and optional events, invite contestants and judges with a link, and register walk-ins at the door.",
   },
   {
     title: "For contestants",
-    body: "Accept an invite, choose your age division, and answer the director's bio questions. See your scores and judges' feedback when results are published.",
+    body: "Accept an invite, choose your division and any optional events, and answer the director's bio questions. See your placement, scores and judges' feedback when results are published.",
   },
   {
     title: "For judges",
-    body: "Score each contestant event by event against the director's criteria and leave written feedback, from any device.",
+    body: "Score each contestant category by category on a tablet score sheet, with stage checklists and quick comments. It keeps working if the venue Wi-Fi drops and sends your scores as soon as it's back.",
   },
 ];
 
@@ -29,7 +29,8 @@ export default async function Home() {
         </h1>
         <p className="mt-4 text-lg text-stone-600">
           Scorecard gives pageant directors, contestants and judges one place to run a competition, from
-          the first invite to the final tally.
+          the first invite to the final tally. Pick a template, weight your categories, and let judges score on
+          tablets that keep working offline.
         </p>
         <div className="mt-8 flex gap-3">
           <ButtonLink href="/register">Get started</ButtonLink>

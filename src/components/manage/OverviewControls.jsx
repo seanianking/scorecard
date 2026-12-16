@@ -10,9 +10,10 @@ const STEPS = [
 ];
 
 const FORWARD_CONFIRM = {
-  REGISTRATION: "Open registration? Invited contestants will be able to sign up.",
-  JUDGING: "Start judging? Contestants will no longer be able to edit their registration.",
-  COMPLETE: "Mark complete? Judges will no longer be able to change scores.",
+  REGISTRATION: "Open registration? Invited contestants will be able to sign up and choose their division.",
+  JUDGING: "Start judging? Judges will be able to score, and contestants will no longer be able to edit their registration.",
+  COMPLETE:
+    "Mark complete? Before you do, check that every judge's tablet shows \"All changes saved\". Judging closes now, and any scores still waiting on a tablet will be refused.",
 };
 
 export function StatusControl({ status, action }) {

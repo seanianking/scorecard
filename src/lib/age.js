@@ -34,3 +34,24 @@ export function formatDate(date) {
     day: "numeric",
   });
 }
+
+/** "Ages 5–7", "Ages 13 and up", "Up to age 4", or "" when the division has no age limits. */
+export function formatAgeRange(group) {
+  const { minAge: min, maxAge: max } = group ?? {};
+  if (min != null && max != null) return min === max ? `Age ${min}` : `Ages ${min}–${max}`;
+  if (min != null) return `Ages ${min} and up`;
+  if (max != null) return `Up to age ${max}`;
+  return "";
+}
+
+/** True when the division has an age limit at all. */
+export function hasAgeLimits(group) {
+  return group?.minAge != null || group?.maxAge != null;
+}
+
+/** True when a contestant of this age may enter the division. Divisions without limits take anyone. */
+export function fitsAgeGroup(group, age) {
+  if (!hasAgeLimits(group)) return true;
+  if (age == null) return false;
+  return (group.minAge == null || age >= group.minAge) && (group.maxAge == null || age <= group.maxAge);
+}

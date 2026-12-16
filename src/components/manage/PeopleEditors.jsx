@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { formatAgeRange } from "@/lib/age";
+import { appliesToDivision } from "@/lib/sheet";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Checkbox, Field, Input, Select } from "@/components/ui";
 
@@ -49,23 +51,82 @@ export function RemoveButton({ action, confirm, label = "Remove" }) {
   );
 }
 
-export function ContestantAdminForm({ action, contestant, ageGroups }) {
+/**
+ * Director's edit form for a contestant: number, division and the optional events they entered.
+ * `divisions` are { id, name, minAge, maxAge }; `optionalEvents` are { id, name, description,
+ * allAgeGroups, ageGroupIds }. Events not offered in the chosen division aren't submitted.
+ */
+export function ContestantAdminForm({ action, contestant, divisions, optionalEvents = [], enteredEventIds = [] }) {
+  const [divisionId, setDivisionId] = useState(contestant.ageGroupId ?? "");
+  const [eventIds, setEventIds] = useState(enteredEventIds);
+  const offered = optionalEvents.filter((e) => appliesToDivision(e, divisionId || null));
   return (
-    <ActionForm action={action} className="flex flex-wrap items-end gap-3" showSuccess>
-      <Field label="Contestant #" className="w-32">
-        <Input name="contestantNumber" type="number" min={1} max={9999} defaultValue={contestant.contestantNumber ?? ""} />
-      </Field>
-      <Field label="Age group" className="min-w-48 flex-1">
-        <Select name="ageGroupId" defaultValue={contestant.ageGroupId ?? ""}>
-          <option value="">Unassigned</option>
-          {ageGroups.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name} ({g.minAge}–{g.maxAge})
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <SubmitButton variant="secondary">Save</SubmitButton>
+    <ActionForm action={action} className="grid gap-4" showSuccess>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Contestant #" className="w-32">
+          <Input name="contestantNumber" type="number" min={1} max={9999} defaultValue={contestant.contestantNumber ?? ""} />
+        </Field>
+        <Field label="Division" className="min-w-48 flex-1">
+          <Select name="ageGroupId" value={divisionId} onChange={(e) => setDivisionId(e.target.value)}>
+            <option value="">No division</option>
+            {divisions.map((g) => {
+              const range = formatAgeRange(g);
+              return (
+                <option key={g.id} value={g.id}>
+                  {range ? `${g.name} (${range})` : g.name}
+                </option>
+              );
+            })}
+          </Select>
+        </Field>
+      </div>
+      {optionalEvents.length > 0 && (
+        <fieldset className="grid gap-1">
+          <input type="hidden" name="editEvents" value="1" />
+          <legend className="text-sm font-medium text-stone-700">Additional events</legend>
+          {offered.length ? (
+            <div className="grid gap-x-4 sm:grid-cols-2">
+              {offered.map((e) => (
+                <Checkbox
+                  key={e.id}
+                  name="eventId"
+                  value={e.id}
+                  checked={eventIds.includes(e.id)}
+                  onChange={(ev) =>
+                    setEventIds((list) => (ev.target.checked ? [...list, e.id] : list.filter((x) => x !== e.id)))
+                  }
+                  label={e.name}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-stone-500">No additional events are offered in this division.</p>
+          )}
+          <p className="text-xs text-stone-500">
+            Taking someone out of an event hides any scores already entered for it; ticking it again brings them back.
+          </p>
+        </fieldset>
+      )}
+      <div>
+        <SubmitButton variant="secondary">Save</SubmitButton>
+      </div>
     </ActionForm>
   );
+}
+
+/** A date and time in the viewer's own time zone (the server's may differ). */
+export function LocalTime({ value, fallback = "—" }) {
+  const [text, setText] = useState(null);
+  useEffect(() => {
+    if (!value) return;
+    const d = new Date(value);
+    const sameDay = d.toDateString() === new Date().toDateString();
+    setText(
+      sameDay
+        ? `today at ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+        : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+    );
+  }, [value]);
+  if (!value) return fallback;
+  return <time dateTime={new Date(value).toISOString()}>{text ?? new Date(value).toISOString().slice(0, 16).replace("T", " ") + " UTC"}</time>;
 }

@@ -34,7 +34,8 @@ export default async function Dashboard() {
     db.pageant.findMany({
       where: { directorId: user.id },
       orderBy: { createdAt: "desc" },
-      include: { _count: { select: { contestants: true, judges: true } } },
+      // Contestants who finished registering (directors' walk-ins included), not invites still in progress.
+      include: { _count: { select: { contestants: { where: { registeredAt: { not: null } } }, judges: true } } },
     }),
     db.contestant.findMany({
       where: { userId: user.id },
@@ -47,8 +48,8 @@ export default async function Dashboard() {
   return (
     <div>
       <PageHeader
-        title={`Hello, ${user.name.split(" ")[0]}`}
-        subtitle="Your pageants, by role."
+        title={`Hello, ${user.name.trim().split(/\s+/)[0] || "there"}`}
+        subtitle="Your pageants, by role. New pageants start from a template with divisions and weighted categories ready to edit."
         actions={<ButtonLink href="/manage/new">New pageant</ButtonLink>}
       />
       <div className="grid gap-6">
@@ -62,7 +63,8 @@ export default async function Dashboard() {
                   pageant={p}
                   extra={
                     <span className="text-xs text-stone-500">
-                      {p._count.contestants} contestants · {p._count.judges} judges
+                      {p._count.contestants} registered · {p._count.judges}{" "}
+                      {p._count.judges === 1 ? "judge" : "judges"}
                     </span>
                   }
                 />
@@ -99,7 +101,10 @@ export default async function Dashboard() {
         )}
 
         {judging.length > 0 && (
-          <Panel title="Judging" description="Pageants you've been invited to judge.">
+          <Panel
+            title="Judging"
+            description="Pageants you've been invited to judge. The score sheet keeps working on your tablet if the connection drops."
+          >
             <ul className="-mx-3 divide-y divide-stone-100">
               {judging.map((j) => (
                 <PageantRow key={j.id} href={`/judge/${j.pageantId}`} pageant={j.pageant} />

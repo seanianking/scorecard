@@ -3,19 +3,19 @@ export const PAGEANT_STATUSES = ["SETUP", "REGISTRATION", "JUDGING", "COMPLETE"]
 export const STATUS_INFO = {
   SETUP: {
     label: "Setup",
-    help: "Configure age groups, questions, events and criteria. Contestants cannot register yet.",
+    help: "Set up divisions, bio questions, categories and any optional events. Contestants can't register yet.",
   },
   REGISTRATION: {
     label: "Registration open",
-    help: "Invited contestants can register and edit their bio.",
+    help: "Invited contestants can register, pick their division and optional events, and edit their bio. Staff can register walk-ins on the Register tab.",
   },
   JUDGING: {
     label: "Judging",
-    help: "Registration is locked. Judges can enter scores and feedback.",
+    help: "Judges score each category on their tablets, and scores keep saving even if the connection drops. Contestants can no longer edit their registration, but staff can still register walk-ins on the Register tab.",
   },
   COMPLETE: {
     label: "Complete",
-    help: "Scoring is locked. Publish results to let contestants see their scores and feedback.",
+    help: "Scoring is locked. Publish results to let contestants see their placements, scores and judges' feedback.",
   },
 };
 

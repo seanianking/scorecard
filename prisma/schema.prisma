@@ -46,6 +46,11 @@ model Pageant {
   status           String    @default("SETUP") // SETUP | REGISTRATION | JUDGING | COMPLETE
   resultsPublished Boolean   @default(false)
   requirePhoto     Boolean   @default(false) // contestants must upload a photo to register
+  template         String    @default("BLANK") // NATURAL | GLITZ | SCHOLARSHIP | BLANK (see src/lib/templates.js)
+  // New categories start with this score range (see src/lib/scales.js).
+  defaultScaleMin  Float     @default(1)
+  defaultScaleMax  Float     @default(10)
+  defaultScaleStep Float     @default(0.1)
   directorId       String
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -62,16 +67,18 @@ model Pageant {
   @@index([directorId])
 }
 
+// A division ("Tiny Miss", "Teen"). Called an age group in older code; ages are optional.
 model AgeGroup {
   id        String @id @default(cuid())
   pageantId String
   name      String
-  minAge    Int
-  maxAge    Int
+  minAge    Int? // inclusive; null = no lower bound
+  maxAge    Int? // inclusive; null = no upper bound
   sortOrder Int    @default(0)
 
-  pageant     Pageant      @relation(fields: [pageantId], references: [id], onDelete: Cascade)
+  pageant     Pageant         @relation(fields: [pageantId], references: [id], onDelete: Cascade)
   contestants Contestant[]
+  eventLinks  EventAgeGroup[]
 
   @@index([pageantId])
 }
@@ -90,39 +97,97 @@ model Question {
   @@index([pageantId])
 }
 
-// A competition segment within a pageant (e.g. Interview, Talent, Evening Wear).
+// A category judges score (e.g. Casual Wear, Interview). Called an event in older code.
+// COMPULSORY categories make up the overall total, each worth `weight` percent of it.
+// OPTIONAL events (e.g. Talent, Photogenic) are entered at registration and ranked separately.
 model Event {
-  id          String @id @default(cuid())
-  pageantId   String
-  name        String
-  description String @default("")
-  sortOrder   Int    @default(0)
+  id           String  @id @default(cuid())
+  pageantId    String
+  name         String
+  description  String  @default("")
+  kind         String  @default("COMPULSORY") // COMPULSORY | OPTIONAL
+  weight       Float   @default(0) // percent of the overall total; compulsory only
+  allAgeGroups Boolean @default(true) // false = only the divisions linked in EventAgeGroup
+  sortOrder    Int     @default(0)
 
-  pageant   Pageant     @relation(fields: [pageantId], references: [id], onDelete: Cascade)
-  criteria  Criterion[]
-  feedback  Feedback[]
+  pageant       Pageant           @relation(fields: [pageantId], references: [id], onDelete: Cascade)
+  criteria      Criterion[]
+  feedback      Feedback[]
+  ageGroups     EventAgeGroup[]
+  checklist     ChecklistItem[]
+  quickComments QuickComment[]
+  entrants      ContestantEvent[]
 
   @@index([pageantId])
+}
+
+// Which divisions a category applies to, when it isn't all of them.
+model EventAgeGroup {
+  eventId    String
+  ageGroupId String
+
+  event    Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ageGroup AgeGroup @relation(fields: [ageGroupId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, ageGroupId])
+  @@index([ageGroupId])
+}
+
+// Things a judge ticks off in a category, such as stage marks hit ("Stopped at 1st X").
+model ChecklistItem {
+  id        String @id @default(cuid())
+  eventId   String
+  label     String
+  sortOrder Int    @default(0)
+
+  event Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ticks ChecklistTick[]
+
+  @@index([eventId])
+}
+
+model ChecklistTick {
+  id              String   @id @default(cuid())
+  judgeId         String
+  contestantId    String
+  checklistItemId String
+  createdAt       DateTime @default(now())
+
+  judge         Judge         @relation(fields: [judgeId], references: [id], onDelete: Cascade)
+  contestant    Contestant    @relation(fields: [contestantId], references: [id], onDelete: Cascade)
+  checklistItem ChecklistItem @relation(fields: [checklistItemId], references: [id], onDelete: Cascade)
+
+  @@unique([judgeId, contestantId, checklistItemId])
+  @@index([contestantId])
+  @@index([checklistItemId])
 }
 
 // Director-defined canned feedback that judges can insert into their comments.
+// eventId null = general (offered in every category); otherwise only in that category.
 model QuickComment {
-  id        String @id @default(cuid())
+  id        String  @id @default(cuid())
   pageantId String
+  eventId   String?
   text      String
-  sortOrder Int    @default(0)
+  sortOrder Int     @default(0)
 
   pageant Pageant @relation(fields: [pageantId], references: [id], onDelete: Cascade)
+  event   Event?  @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@index([pageantId])
+  @@index([eventId])
 }
 
+// A score within a category. Usually one ("Score"); more than one makes sub-scores, weighted
+// against each other by `weight`. Judges score from minScore to maxScore in steps of `step`.
 model Criterion {
   id          String @id @default(cuid())
   eventId     String
   name        String
   description String @default("")
-  maxScore    Int    @default(10)
+  minScore    Float  @default(0)
+  maxScore    Float  @default(10)
+  step        Float  @default(0.1)
   weight      Float  @default(1)
   sortOrder   Int    @default(0)
 
@@ -151,7 +216,7 @@ model Invite {
 model Contestant {
   id               String    @id @default(cuid())
   pageantId        String
-  userId           String
+  userId           String? // null for contestants the director registered (walk-ins)
   ageGroupId       String?
   displayName      String    @default("")
   dateOfBirth      DateTime?
@@ -162,14 +227,29 @@ model Contestant {
   createdAt        DateTime  @default(now())
 
   pageant  Pageant    @relation(fields: [pageantId], references: [id], onDelete: Cascade)
-  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  ageGroup AgeGroup?  @relation(fields: [ageGroupId], references: [id], onDelete: SetNull)
-  answers  Answer[]
-  scores   Score[]
-  feedback Feedback[]
+  user           User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ageGroup       AgeGroup?         @relation(fields: [ageGroupId], references: [id], onDelete: SetNull)
+  answers        Answer[]
+  scores         Score[]
+  feedback       Feedback[]
+  events         ContestantEvent[]
+  checklistTicks ChecklistTick[]
 
-  @@unique([pageantId, userId])
+  @@unique([pageantId, userId]) // NULLs are distinct, so any number of walk-ins is fine
+  @@unique([pageantId, contestantNumber])
   @@index([ageGroupId])
+}
+
+// Optional events a contestant entered.
+model ContestantEvent {
+  contestantId String
+  eventId      String
+
+  contestant Contestant @relation(fields: [contestantId], references: [id], onDelete: Cascade)
+  event      Event      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([contestantId, eventId])
+  @@index([eventId])
 }
 
 model Answer {
@@ -187,13 +267,15 @@ model Answer {
 model Judge {
   id        String   @id @default(cuid())
   pageantId String
-  userId    String
-  createdAt DateTime @default(now())
+  userId       String
+  lastSyncedAt DateTime? // last time this judge's tablet sent scores successfully
+  createdAt    DateTime  @default(now())
 
-  pageant  Pageant    @relation(fields: [pageantId], references: [id], onDelete: Cascade)
-  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  scores   Score[]
-  feedback Feedback[]
+  pageant        Pageant         @relation(fields: [pageantId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scores         Score[]
+  feedback       Feedback[]
+  checklistTicks ChecklistTick[]
 
   @@unique([pageantId, userId])
 }
@@ -214,13 +296,17 @@ model Score {
   @@index([contestantId])
 }
 
+// One judge's comment for a contestant in a category. Also records the version of that whole
+// section of the score sheet (scores, ticks and comment) for offline sync, so a row can exist with
+// an empty comment. Show only rows whose comment isn't empty.
 model Feedback {
-  id           String   @id @default(cuid())
-  judgeId      String
-  contestantId String
-  eventId      String
-  comment      String
-  updatedAt    DateTime @updatedAt
+  id              String    @id @default(cuid())
+  judgeId         String
+  contestantId    String
+  eventId         String
+  comment         String
+  clientUpdatedAt DateTime? // version of the judge's section (last write wins)
+  updatedAt       DateTime  @updatedAt
 
   judge      Judge      @relation(fields: [judgeId], references: [id], onDelete: Cascade)
   contestant Contestant @relation(fields: [contestantId], references: [id], onDelete: Cascade)

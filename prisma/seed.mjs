@@ -1,8 +1,14 @@
 // Demo data for local development. Refuses to run in production.
 // Usage: npm run db:seed   (all demo accounts use the password "password123")
+//
+// The demo pageant is built from the Natural template, the same way the New pageant page builds
+// one: divisions, a Bio question, categories with weights, required checklists and canned
+// comments, optional events, and the general quick comments. Running the seed again replaces the
+// demo pageant (and frees the demo invite token); nothing else in the database is touched.
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { DEFAULT_QUICK_COMMENTS } from "../src/lib/quick-comments.js";
+import { templatePlan } from "../src/lib/templates.js";
+import { DEFAULT_SCALE, isValidScore, scaleOf } from "../src/lib/scales.js";
 
 if (process.env.NODE_ENV === "production") {
   console.error("Refusing to seed demo data in production.");
@@ -11,9 +17,96 @@ if (process.env.NODE_ENV === "production") {
 
 const db = new PrismaClient();
 const PASSWORD = "password123";
+const PAGEANT_NAME = "Sunshine State Natural Pageant 2027 (demo)";
+// Names earlier versions of this seed used, so re-seeding doesn't leave an old demo behind.
+const OLD_PAGEANT_NAMES = ["Miss Sunshine State 2027 (demo)"];
+const EVENT_DATE = new Date("2027-04-17T00:00:00Z");
+
+// Ages are optional. Some divisions get both limits, some only one, to show each kind.
+const DIVISION_AGES = {
+  "Baby Miss": { minAge: null, maxAge: 2 },
+  "Tiny Miss": { minAge: 3, maxAge: 4 },
+  "Mini Miss": { minAge: 5, maxAge: 6 },
+  "Little Miss": { minAge: 7, maxAge: 9 },
+  "Young Miss": { minAge: 10, maxAge: 12 },
+  "Jr. Teen Miss": { minAge: 13, maxAge: 15 },
+  "Teen Miss": { minAge: 16, maxAge: 18 },
+  Miss: { minAge: 19, maxAge: null },
+};
+
+// [email or null for a walk-in, name, date of birth, division, optional events entered, bio]
+const PEOPLE = [
+  ["ava@example.com", "Ava Martinez", "2014-03-02", "Jr. Teen Miss", ["Talent"], "Ava loves piano and volunteers at her local library."],
+  ["mia@example.com", "Mia Chen", "2013-09-18", "Jr. Teen Miss", [], "Mia is a competitive swimmer who wants to be a marine biologist."],
+  ["zoe@example.com", "Zoe Okafor", "2010-01-25", "Teen Miss", ["Talent", "Fun Fashion"], "Zoe sings in her school choir and runs a food drive every winter."],
+  ["lily@example.com", "Lily Johnson", "2009-07-11", "Teen Miss", [], "Lily twirls baton and coaches younger girls at her studio."],
+  ["grace@example.com", "Grace Patel", "2004-05-30", "Miss", ["Talent"], "Grace is a nursing student who promotes literacy in her community."],
+  [null, "Sophie Nguyen", "2020-06-01", "Mini Miss", ["Liberty Girl"], "Sophie loves dancing and her puppy, Biscuit."],
+  [null, "Harper Brooks", "2018-02-10", "Little Miss", [], ""],
+];
 
 async function user(email, name, passwordHash) {
   return db.user.upsert({ where: { email }, update: {}, create: { email, name, passwordHash } });
+}
+
+// Deterministic "random" scores between 7.0 and 9.9, always on the 0.1 step.
+let seed = 7;
+function nextScore(scale) {
+  seed = (seed * 9301 + 49297) % 233280;
+  const value = Math.round(70 + (seed / 233280) * 29) / 10;
+  if (!isValidScore(value, scale)) throw new Error(`Seed produced an invalid score: ${value}`);
+  return value;
+}
+
+async function createPageantFromTemplate(directorId) {
+  const plan = templatePlan("NATURAL", DEFAULT_SCALE);
+  const pageant = await db.pageant.create({
+    data: {
+      name: PAGEANT_NAME,
+      description: "A natural pageant for all ages, based on the All American Girl comment sheet.",
+      location: "Orlando, FL",
+      eventDate: EVENT_DATE,
+      status: "JUDGING",
+      requirePhoto: false,
+      template: "NATURAL",
+      defaultScaleMin: plan.defaultScale.min,
+      defaultScaleMax: plan.defaultScale.max,
+      defaultScaleStep: plan.defaultScale.step,
+      directorId,
+      ageGroups: {
+        create: plan.ageGroups.map((g) => ({ ...g, ...(DIVISION_AGES[g.name] ?? {}) })),
+      },
+      questions: { create: plan.questions },
+      quickComments: { create: plan.generalQuickComments },
+    },
+    include: { ageGroups: true, questions: true },
+  });
+
+  // Categories one at a time: their canned comments also belong to the pageant.
+  const events = [];
+  for (const e of plan.events) {
+    events.push(
+      await db.event.create({
+        data: {
+          pageantId: pageant.id,
+          name: e.name,
+          kind: e.kind,
+          weight: e.weight,
+          allAgeGroups: e.allAgeGroups,
+          sortOrder: e.sortOrder,
+          criteria: { create: e.criteria },
+          checklist: { create: e.checklist },
+          quickComments: { create: e.quickComments.map((c) => ({ ...c, pageantId: pageant.id })) },
+        },
+        include: {
+          criteria: { orderBy: { sortOrder: "asc" } },
+          checklist: { orderBy: { sortOrder: "asc" } },
+          quickComments: { orderBy: { sortOrder: "asc" } },
+        },
+      }),
+    );
+  }
+  return { pageant, events };
 }
 
 async function main() {
@@ -23,142 +116,122 @@ async function main() {
     user("judge1@example.com", "Jordan Judge", passwordHash),
     user("judge2@example.com", "Riley Reviewer", passwordHash),
   ]);
-  const people = [
-    ["ava@example.com", "Ava Martinez", "2014-03-02", "Junior"],
-    ["mia@example.com", "Mia Chen", "2013-09-18", "Junior"],
-    ["zoe@example.com", "Zoe Okafor", "2010-01-25", "Teen"],
-    ["lily@example.com", "Lily Johnson", "2009-07-11", "Teen"],
-    ["grace@example.com", "Grace Patel", "2004-05-30", "Miss"],
-  ];
-  const contestantUsers = await Promise.all(people.map(([e, n]) => user(e, n, passwordHash)));
+  const contestantUsers = await Promise.all(
+    PEOPLE.map(([email, name]) => (email ? user(email, name, passwordHash) : null)),
+  );
 
-  await db.pageant.deleteMany({ where: { directorId: director.id, name: "Miss Sunshine State 2027 (demo)" } });
-
-  const pageant = await db.pageant.create({
-    data: {
-      name: "Miss Sunshine State 2027 (demo)",
-      description: "Annual state pageant celebrating scholarship, service and talent.",
-      location: "Orlando, FL",
-      eventDate: new Date("2027-04-17T00:00:00Z"),
-      status: "JUDGING",
-      directorId: director.id,
-      quickComments: { create: DEFAULT_QUICK_COMMENTS.map((text, sortOrder) => ({ text, sortOrder })) },
-      ageGroups: {
-        create: [
-          { name: "Junior", minAge: 10, maxAge: 13, sortOrder: 0 },
-          { name: "Teen", minAge: 14, maxAge: 18, sortOrder: 1 },
-          { name: "Miss", minAge: 19, maxAge: 28, sortOrder: 2 },
-        ],
-      },
-      questions: {
-        create: [
-          { prompt: "Hometown", type: "SHORT_TEXT", sortOrder: 0 },
-          { prompt: "What is your community service platform?", type: "LONG_TEXT", sortOrder: 1 },
-          { prompt: "Talent", type: "SHORT_TEXT", sortOrder: 2 },
-          { prompt: "A fun fact about you", type: "SHORT_TEXT", required: false, sortOrder: 3 },
-        ],
-      },
-      events: {
-        create: [
-          {
-            name: "Private Interview",
-            description: "Ten-minute panel interview.",
-            sortOrder: 0,
-            criteria: {
-              create: [
-                { name: "Communication", description: "Clarity, confidence, listening", maxScore: 10, weight: 2, sortOrder: 0 },
-                { name: "Poise", maxScore: 10, weight: 1, sortOrder: 1 },
-              ],
-            },
-          },
-          {
-            name: "Talent",
-            sortOrder: 1,
-            criteria: {
-              create: [
-                { name: "Technical skill", maxScore: 10, weight: 1.5, sortOrder: 0 },
-                { name: "Stage presence", maxScore: 10, weight: 1, sortOrder: 1 },
-              ],
-            },
-          },
-          {
-            name: "Evening Wear",
-            sortOrder: 2,
-            criteria: { create: [{ name: "Overall impression", maxScore: 10, weight: 1, sortOrder: 0 }] },
-          },
-        ],
-      },
-    },
-    include: { ageGroups: true, questions: true, events: { include: { criteria: true } } },
+  // Replace this director's demo pageant (scores, invites and so on cascade with it).
+  await db.pageant.deleteMany({
+    where: { directorId: director.id, name: { in: [PAGEANT_NAME, ...OLD_PAGEANT_NAMES] } },
   });
+  // The demo invite token is unique across the database; free it if something else holds it.
+  await db.invite.deleteMany({ where: { token: "demo-contestant-invite" } });
 
-  const groupByName = Object.fromEntries(pageant.ageGroups.map((g) => [g.name, g.id]));
+  const { pageant, events } = await createPageantFromTemplate(director.id);
+  const divisionId = Object.fromEntries(pageant.ageGroups.map((g) => [g.name, g.id]));
+  const eventByName = Object.fromEntries(events.map((e) => [e.name, e]));
+  const bio = pageant.questions.find((q) => q.prompt === "Bio");
+
   const contestants = [];
-  for (const [i, [, name, dob, group]] of people.entries()) {
-    const c = await db.contestant.create({
-      data: {
-        pageantId: pageant.id,
-        userId: contestantUsers[i].id,
-        displayName: name,
-        dateOfBirth: new Date(`${dob}T00:00:00Z`),
-        ageGroupId: groupByName[group],
-        contestantNumber: i + 1,
-        registeredAt: new Date(),
-        answers: {
-          create: pageant.questions
-            .filter((q) => q.required)
-            .map((q) => ({
-              questionId: q.id,
-              value:
-                q.prompt === "Hometown"
-                  ? ["Tampa", "Gainesville", "Miami", "Tallahassee", "Jacksonville"][i]
-                  : q.prompt === "Talent"
-                    ? ["Piano", "Tap dance", "Vocal", "Baton twirling", "Spoken word"][i]
-                    : "Promoting literacy through free reading programs at local libraries.",
-            })),
+  for (const [i, [, name, dob, division, entered, bioText]] of PEOPLE.entries()) {
+    if (!divisionId[division]) throw new Error(`Unknown division: ${division}`);
+    contestants.push(
+      await db.contestant.create({
+        data: {
+          pageantId: pageant.id,
+          userId: contestantUsers[i]?.id ?? null, // null = walk-in registered by the director
+          displayName: name,
+          dateOfBirth: new Date(`${dob}T00:00:00Z`),
+          ageGroupId: divisionId[division],
+          contestantNumber: i + 1,
+          registeredAt: new Date(),
+          answers: bio && bioText ? { create: [{ questionId: bio.id, value: bioText }] } : undefined,
+          events: {
+            create: entered.map((eventName) => {
+              const event = eventByName[eventName];
+              if (!event || event.kind !== "OPTIONAL") throw new Error(`Not an optional event: ${eventName}`);
+              return { eventId: event.id };
+            }),
+          },
         },
-      },
-    });
-    contestants.push(c);
+        include: { events: true },
+      }),
+    );
   }
 
   const judges = await Promise.all(
     judgeUsers.map((u) => db.judge.create({ data: { pageantId: pageant.id, userId: u.id } })),
   );
 
-  // Judge 1 has scored the Interview for everyone; judge 2 is partway through.
-  const interview = pageant.events.find((e) => e.name === "Private Interview");
-  const rand = (seed) => Math.round((6 + ((seed * 9301 + 49297) % 233280) / 233280 * 4) * 2) / 2;
-  let seed = 1;
-  for (const [ji, judge] of judges.entries()) {
-    for (const c of contestants.slice(0, ji === 0 ? contestants.length : 2)) {
-      for (const crit of interview.criteria) {
-        await db.score.create({
-          data: { judgeId: judge.id, contestantId: c.id, criterionId: crit.id, value: rand(seed++) },
-        });
-      }
-      await db.feedback.create({
-        data: {
-          judgeId: judge.id,
-          contestantId: c.id,
-          eventId: interview.id,
-          comment: "Warm and articulate. Work on giving more specific examples.",
-        },
-      });
+  // Judge 1 has scored every compulsory category and every optional event entry.
+  // Judge 2 is partway through: the first two categories for the first four contestants.
+  const compulsory = events.filter((e) => e.kind === "COMPULSORY");
+  const sections = [];
+  for (const c of contestants) {
+    const enteredIds = new Set(c.events.map((ce) => ce.eventId));
+    for (const e of events) {
+      if (e.kind === "COMPULSORY" || enteredIds.has(e.id)) sections.push({ judge: judges[0], contestant: c, event: e });
     }
   }
+  for (const c of contestants.slice(0, 4)) {
+    for (const e of compulsory.slice(0, 2)) sections.push({ judge: judges[1], contestant: c, event: e });
+  }
+
+  let version = Date.now() - sections.length * 60_000;
+  for (const [n, { judge, contestant, event }] of sections.entries()) {
+    for (const crit of event.criteria) {
+      await db.score.create({
+        data: { judgeId: judge.id, contestantId: contestant.id, criterionId: crit.id, value: nextScore(scaleOf(crit)) },
+      });
+    }
+    // Tick the first few checklist items, as a judge would while watching the walk.
+    const ticked = event.checklist.slice(0, Math.max(0, event.checklist.length - (n % 3)));
+    if (ticked.length) {
+      await db.checklistTick.createMany({
+        data: ticked.map((item) => ({ judgeId: judge.id, contestantId: contestant.id, checklistItemId: item.id })),
+      });
+    }
+    // Every saved section has a Feedback row carrying its sync version; some have no comment.
+    const picks = event.quickComments.length ? [event.quickComments[n % event.quickComments.length].text] : [];
+    if (n % 2 === 0 && event.quickComments.length > 1) {
+      picks.push(event.quickComments[(n + 1) % event.quickComments.length].text);
+    }
+    const comment = n % 4 === 3 ? "" : picks.join("\n");
+    version += 60_000;
+    await db.feedback.create({
+      data: {
+        judgeId: judge.id,
+        contestantId: contestant.id,
+        eventId: event.id,
+        comment,
+        clientUpdatedAt: new Date(version),
+      },
+    });
+  }
+  await db.judge.updateMany({ where: { pageantId: pageant.id }, data: { lastSyncedAt: new Date() } });
 
   await db.invite.create({
-    data: { pageantId: pageant.id, role: "CONTESTANT", label: "Open registration link", singleUse: false, token: "demo-contestant-invite" },
+    data: {
+      pageantId: pageant.id,
+      role: "CONTESTANT",
+      label: "Open registration link",
+      singleUse: false,
+      token: "demo-contestant-invite",
+    },
   });
 
-  console.log(`Seeded "${pageant.name}".`);
-  console.log(`Sign in as director@example.com, judge1@example.com, or ava@example.com (password: ${PASSWORD}).`);
+  const walkIns = PEOPLE.filter(([email]) => !email).map(([, name]) => name);
+  console.log(`Seeded "${pageant.name}" from the Natural template (status: Judging).`);
+  console.log(`  ${pageant.ageGroups.length} divisions, ${events.length} categories and optional events, ${contestants.length} contestants (walk-ins: ${walkIns.join(", ")}), ${judges.length} judges, ${sections.length} score sheet sections.`);
+  console.log(`Every demo account's password is "${PASSWORD}":`);
+  console.log(`  Director:    ${director.email}`);
+  console.log(`  Judges:      ${judgeUsers.map((u) => u.email).join(", ")}`);
+  console.log(`  Contestants: ${contestantUsers.filter(Boolean).map((u) => u.email).join(", ")}`);
 }
 
 main()
   .catch((e) => {
     console.error(e);
-    process.exit(1);
+    process.exitCode = 1;
   })
   .finally(() => db.$disconnect());

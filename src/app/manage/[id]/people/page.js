@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireDirector } from "@/lib/access";
-import { ageOn, eligibilityDate } from "@/lib/age";
+import { ageOn, eligibilityDate, formatAgeRange } from "@/lib/age";
 import { photoUrl } from "@/lib/photos";
+import { scoresContestantIn } from "@/lib/sheet";
+import { loadCategories, loadRoster } from "@/lib/sheet-store";
 import ContestantPhoto from "@/components/ContestantPhoto";
 import { createInvite, removeJudge, revokeInvite } from "@/app/actions/people";
-import { CreateInvite, RemoveButton, RevokeInvite } from "@/components/manage/PeopleEditors";
+import { CreateInvite, LocalTime, RemoveButton, RevokeInvite } from "@/components/manage/PeopleEditors";
 import { CopyButton } from "@/components/forms";
 import { Badge, EmptyState, Notice, Panel } from "@/components/ui";
 
@@ -21,7 +23,7 @@ export default async function PeoplePage({ params }) {
   const { id } = await params;
   const { pageant } = await requireDirector(id);
 
-  const [invites, contestants, judges, criteriaCount] = await Promise.all([
+  const [invites, contestants, judges, categories, { contestants: roster }, scores] = await Promise.all([
     db.invite.findMany({ where: { pageantId: id }, orderBy: { createdAt: "desc" } }),
     db.contestant.findMany({
       where: { pageantId: id },
@@ -30,14 +32,34 @@ export default async function PeoplePage({ params }) {
     }),
     db.judge.findMany({
       where: { pageantId: id },
-      include: { user: { select: { name: true, email: true } }, _count: { select: { scores: true } } },
+      include: { user: { select: { name: true, email: true } } },
       orderBy: { createdAt: "asc" },
     }),
-    db.criterion.count({ where: { event: { pageantId: id } } }),
+    loadCategories(id),
+    loadRoster(id),
+    db.score.findMany({
+      where: { contestant: { pageantId: id }, judge: { pageantId: id } },
+      select: { judgeId: true, contestantId: true, criterionId: true },
+    }),
   ]);
 
+  // Each judge scores every registered contestant in the compulsory categories of their division and
+  // the optional events they entered. Only scores that still count are included in the progress.
+  const criteriaByContestant = new Map(
+    roster.map((c) => [
+      c.id,
+      new Set(categories.filter((e) => scoresContestantIn(e, c)).flatMap((e) => e.criteria.map((cr) => cr.id))),
+    ]),
+  );
+  let expectedPerJudge = 0;
+  for (const set of criteriaByContestant.values()) expectedPerJudge += set.size;
+  const enteredByJudge = new Map();
+  for (const s of scores) {
+    if (!criteriaByContestant.get(s.contestantId)?.has(s.criterionId)) continue;
+    enteredByJudge.set(s.judgeId, (enteredByJudge.get(s.judgeId) ?? 0) + 1);
+  }
+
   const registered = contestants.filter((c) => c.registeredAt);
-  const expectedPerJudge = registered.length * criteriaCount;
   const asOf = eligibilityDate(pageant);
   const activeInvites = invites.filter((i) => inviteState(i).active);
   const pastInvites = invites.filter((i) => !inviteState(i).active);
@@ -105,7 +127,7 @@ export default async function PeoplePage({ params }) {
                 <tr>
                   <th className="px-5 py-2 font-medium">#</th>
                   <th className="px-5 py-2 font-medium">Name</th>
-                  <th className="px-5 py-2 font-medium">Age group</th>
+                  <th className="px-5 py-2 font-medium">Division</th>
                   <th className="px-5 py-2 font-medium">Age</th>
                   <th className="px-5 py-2 font-medium">Status</th>
                 </tr>
@@ -116,16 +138,27 @@ export default async function PeoplePage({ params }) {
                     <td className="px-5 py-2.5 text-stone-500">{c.contestantNumber ?? "—"}</td>
                     <td className="px-5 py-2.5">
                       <div className="flex items-center gap-3">
-                        <ContestantPhoto url={photoUrl(c)} name={c.displayName || c.user.email} size="sm" />
+                        <ContestantPhoto url={photoUrl(c)} name={c.displayName || c.user?.email || "?"} size="sm" />
                         <div>
                           <Link href={`/manage/${id}/contestants/${c.id}`} className="font-medium text-plum-800 hover:underline">
-                            {c.displayName || c.user.email}
+                            {c.displayName || c.user?.email || "Unnamed contestant"}
                           </Link>
-                          <div className="text-xs text-stone-500">{c.user.email}</div>
+                          <div className="text-xs text-stone-500">{c.user?.email ?? "Walk-in (no account)"}</div>
                         </div>
                       </div>
                     </td>
-                    <td className="px-5 py-2.5">{c.ageGroup?.name ?? <span className="text-stone-400">—</span>}</td>
+                    <td className="px-5 py-2.5">
+                      {c.ageGroup ? (
+                        <>
+                          {c.ageGroup.name}
+                          {formatAgeRange(c.ageGroup) && (
+                            <div className="text-xs text-stone-500">{formatAgeRange(c.ageGroup)}</div>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-stone-400">No division</span>
+                      )}
+                    </td>
                     <td className="px-5 py-2.5">{c.dateOfBirth ? ageOn(c.dateOfBirth, asOf) : "—"}</td>
                     <td className="px-5 py-2.5">
                       {c.registeredAt ? <Badge tone="green">Registered</Badge> : <Badge tone="amber">Not submitted</Badge>}
@@ -136,7 +169,13 @@ export default async function PeoplePage({ params }) {
             </table>
           </div>
         ) : (
-          <EmptyState title="No contestants yet">Create a contestant invite link above and share it.</EmptyState>
+          <EmptyState title="No contestants yet">
+            Create a contestant invite link above and share it, or register walk-ins on the{" "}
+            <Link href={`/manage/${id}/register`} className="text-plum-700 underline">
+              Register
+            </Link>{" "}
+            tab.
+          </EmptyState>
         )}
       </Panel>
 
@@ -149,11 +188,23 @@ export default async function PeoplePage({ params }) {
                   <p className="font-medium text-stone-800">{j.user.name}</p>
                   <p className="text-xs text-stone-500">{j.user.email}</p>
                 </div>
-                {expectedPerJudge > 0 && (
-                  <span className="text-xs text-stone-500">
-                    {j._count.scores} / {expectedPerJudge} scores entered
-                  </span>
-                )}
+                <div className="text-right text-xs text-stone-500">
+                  {expectedPerJudge > 0 && (
+                    <p>
+                      {enteredByJudge.get(j.id) ?? 0} of {expectedPerJudge} scores entered
+                      {" "}({Math.round(((enteredByJudge.get(j.id) ?? 0) / expectedPerJudge) * 100)}%)
+                    </p>
+                  )}
+                  <p>
+                    {j.lastSyncedAt ? (
+                      <>
+                        Last synced <LocalTime value={j.lastSyncedAt.toISOString()} />
+                      </>
+                    ) : (
+                      "Hasn't synced any scores yet"
+                    )}
+                  </p>
+                </div>
                 <RemoveButton
                   action={removeJudge.bind(null, id, j.id)}
                   confirm={`Remove ${j.user.name} as a judge? Their scores and feedback will be deleted.`}

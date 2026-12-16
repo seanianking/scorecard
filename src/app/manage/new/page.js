@@ -11,10 +11,10 @@ export default async function NewPageantPage() {
     <div className="max-w-2xl">
       <PageHeader
         title="New pageant"
-        subtitle="Start with the basics. You'll add age groups, questions, events and criteria next."
+        subtitle="Pick a template and add the basics. You can change the divisions, categories, weights and comments it sets up next."
       />
       <Panel>
-        <PageantForm action={createPageant} submitLabel="Create pageant" />
+        <PageantForm action={createPageant} submitLabel="Create pageant" chooseTemplate />
       </Panel>
     </div>
   );

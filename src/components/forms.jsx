@@ -73,7 +73,7 @@ export function SubmitButton({ children, variant = "primary", className = "", na
       name={name}
       value={value}
       disabled={pending || disabled}
-      className={`inline-flex items-center justify-center rounded-md px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed ${VARIANTS[variant]} ${className}`}
+      className={`inline-flex min-h-11 items-center justify-center rounded-md px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed ${VARIANTS[variant]} ${className}`}
     >
       {pending && pendingText ? pendingText : children}
     </button>
@@ -95,7 +95,7 @@ export function CopyButton({ text, label = "Copy link" }) {
           window.prompt("Copy this link:", url);
         }
       }}
-      className="inline-flex items-center rounded-md border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+      className="inline-flex min-h-11 items-center rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
     >
       {copied ? "Copied!" : label}
     </button>

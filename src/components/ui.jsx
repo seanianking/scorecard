@@ -40,15 +40,16 @@ export function Field({ label, hint, children, className = "" }) {
   );
 }
 
+// min-h-11 (44px) keeps every control comfortable to tap on a tablet.
 const inputClass =
-  "w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-plum-500 focus:outline-none focus:ring-2 focus:ring-plum-200";
+  "min-h-11 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-plum-500 focus:outline-none focus:ring-2 focus:ring-plum-200";
 
 export function Input(props) {
   return <input {...props} className={`${inputClass} ${props.className ?? ""}`} />;
 }
 
 export function Textarea(props) {
-  return <textarea rows={4} {...props} className={`${inputClass} ${props.className ?? ""}`} />;
+  return <textarea rows={4} {...props} className={`${inputClass} text-base sm:text-sm ${props.className ?? ""}`} />;
 }
 
 export function Select({ children, ...props }) {
@@ -61,8 +62,8 @@ export function Select({ children, ...props }) {
 
 export function Checkbox({ label, ...props }) {
   return (
-    <label className="inline-flex items-center gap-2 text-sm text-stone-700">
-      <input type="checkbox" {...props} className="h-4 w-4 rounded border-stone-300 text-plum-700 focus:ring-plum-300" />
+    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-stone-700">
+      <input type="checkbox" {...props} className="h-5 w-5 flex-none rounded border-stone-300 accent-plum-700" />
       {label}
     </label>
   );
@@ -100,7 +101,7 @@ export function ButtonLink({ href, children, variant = "primary", className = ""
   return (
     <Link
       href={href}
-      className={`inline-flex items-center justify-center rounded-md px-3.5 py-2 text-sm font-medium transition-colors ${LINK_VARIANTS[variant]} ${className}`}
+      className={`inline-flex min-h-11 items-center justify-center rounded-md px-3.5 py-2 text-sm font-medium transition-colors ${LINK_VARIANTS[variant]} ${className}`}
     >
       {children}
     </Link>
@@ -121,6 +122,7 @@ export function Notice({ children, tone = "plum" }) {
     plum: "border-plum-200 bg-plum-50 text-plum-900",
     amber: "border-amber-200 bg-amber-50 text-amber-900",
     green: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    red: "border-red-200 bg-red-50 text-red-900",
   };
   return <div className={`rounded-lg border px-4 py-3 text-sm ${tones[tone]}`}>{children}</div>;
 }

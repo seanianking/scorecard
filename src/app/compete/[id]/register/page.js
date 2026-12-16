@@ -8,6 +8,7 @@ import { removeMyPhoto, uploadMyPhoto } from "@/app/actions/photos";
 import PhotoUploader from "@/components/PhotoUploader";
 import RegistrationForm from "@/components/compete/RegistrationForm";
 import { Panel } from "@/components/ui";
+import { OPTIONAL } from "@/lib/sheet";
 
 export const metadata = { title: "Registration" };
 
@@ -16,10 +17,17 @@ export default async function RegisterPage({ params }) {
   const { contestant, pageant } = await requireContestant(id);
   if (pageant.status !== "REGISTRATION") redirect(`/compete/${id}`);
 
-  const [ageGroups, questions, answers] = await Promise.all([
-    db.ageGroup.findMany({ where: { pageantId: id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] }),
-    db.question.findMany({ where: { pageantId: id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] }),
+  const order = [{ sortOrder: "asc" }, { id: "asc" }];
+  const [ageGroups, questions, answers, optionalEvents, entered] = await Promise.all([
+    db.ageGroup.findMany({ where: { pageantId: id }, orderBy: order }),
+    db.question.findMany({ where: { pageantId: id }, orderBy: order }),
     db.answer.findMany({ where: { contestantId: contestant.id } }),
+    db.event.findMany({
+      where: { pageantId: id, kind: OPTIONAL },
+      orderBy: order,
+      select: { id: true, name: true, description: true, allAgeGroups: true, ageGroups: { select: { ageGroupId: true } } },
+    }),
+    db.contestantEvent.findMany({ where: { contestantId: contestant.id }, select: { eventId: true } }),
   ]);
   const answerMap = new Map(answers.map((a) => [a.questionId, a.value]));
 
@@ -48,7 +56,15 @@ export default async function RegisterPage({ params }) {
             dateOfBirthInput: toDateInput(contestant.dateOfBirth),
             ageGroupId: contestant.ageGroupId,
             registeredAt: contestant.registeredAt,
+            eventIds: entered.map((e) => e.eventId),
           }}
+          optionalEvents={optionalEvents.map((e) => ({
+            id: e.id,
+            name: e.name,
+            description: e.description,
+            allAgeGroups: e.allAgeGroups,
+            ageGroupIds: e.ageGroups.map((l) => l.ageGroupId),
+          }))}
           ageGroups={ageGroups.map(({ id, name, minAge, maxAge }) => ({ id, name, minAge, maxAge }))}
           questions={questions.map((q) => ({
             id: q.id,

@@ -2,9 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireDirector } from "@/lib/access";
-import { ageOn, eligibilityDate, formatDate } from "@/lib/age";
+import { ageOn, eligibilityDate, formatAgeRange, formatDate } from "@/lib/age";
 import { loadResults } from "@/lib/results";
 import { photoUrl } from "@/lib/photos";
+import { isValidScore, scaleOf, shortScale } from "@/lib/scales";
+import { categoriesForContestant, OPTIONAL } from "@/lib/sheet";
 import { removeContestantPhoto, uploadContestantPhoto } from "@/app/actions/photos";
 import PhotoUploader from "@/components/PhotoUploader";
 import { removeContestant, updateContestant } from "@/app/actions/people";
@@ -12,6 +14,8 @@ import { ContestantAdminForm, RemoveButton } from "@/components/manage/PeopleEdi
 import { Badge, Panel } from "@/components/ui";
 
 export const metadata = { title: "Contestant" };
+
+const ORDER = [{ sortOrder: "asc" }, { id: "asc" }];
 
 export default async function ContestantDetail({ params }) {
   const { id, cid } = await params;
@@ -23,44 +27,71 @@ export default async function ContestantDetail({ params }) {
       user: { select: { email: true } },
       ageGroup: true,
       answers: true,
-      scores: { include: { judge: { include: { user: { select: { name: true } } } } } },
-      feedback: { include: { judge: { include: { user: { select: { name: true } } } } } },
+      events: { select: { eventId: true } },
+      scores: { select: { judgeId: true, criterionId: true, value: true } },
+      checklistTicks: { select: { judgeId: true, checklistItemId: true } },
+      feedback: {
+        where: { comment: { not: "" } },
+        orderBy: { judge: { createdAt: "asc" } },
+        include: { judge: { include: { user: { select: { name: true } } } } },
+      },
     },
   });
   if (!contestant) notFound();
 
-  const [questions, ageGroups, judges, { rows, events }] = await Promise.all([
-    db.question.findMany({ where: { pageantId: id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] }),
-    db.ageGroup.findMany({ where: { pageantId: id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] }),
+  const [questions, divisions, judges, { rows, events }] = await Promise.all([
+    db.question.findMany({ where: { pageantId: id }, orderBy: ORDER }),
+    db.ageGroup.findMany({ where: { pageantId: id }, orderBy: ORDER }),
     db.judge.findMany({ where: { pageantId: id }, include: { user: { select: { name: true } } }, orderBy: { createdAt: "asc" } }),
     loadResults(id),
   ]);
+
+  const name = contestant.displayName || contestant.user?.email || "Unnamed contestant";
+  const enteredEventIds = contestant.events.map((e) => e.eventId);
   const result = rows.find((r) => r.contestant.id === cid);
   const answers = new Map(contestant.answers.map((a) => [a.questionId, a.value]));
-  const scoreKey = (judgeId, criterionId) => `${judgeId}:${criterionId}`;
-  const scores = new Map(contestant.scores.map((s) => [scoreKey(s.judgeId, s.criterionId), s.value]));
+  const key = (judgeId, itemId) => `${judgeId}:${itemId}`;
+  const scores = new Map(contestant.scores.map((s) => [key(s.judgeId, s.criterionId), s.value]));
+  const ticks = new Set(contestant.checklistTicks.map((t) => key(t.judgeId, t.checklistItemId)));
+  const { compulsory, optional } = categoriesForContestant(events, { ageGroupId: contestant.ageGroupId, enteredEventIds });
+  const sections = [...compulsory, ...optional];
+  const optionalEvents = events
+    .filter((e) => e.kind === OPTIONAL)
+    .map(({ id, name, description, allAgeGroups, ageGroupIds }) => ({ id, name, description, allAgeGroups, ageGroupIds }));
+  const range = contestant.ageGroup ? formatAgeRange(contestant.ageGroup) : "";
 
   return (
     <div className="grid gap-6">
-      <Link href={`/manage/${id}/people`} className="text-sm text-plum-700 hover:underline">
+      <Link href={`/manage/${id}/people`} className="inline-flex min-h-11 items-center text-sm text-plum-700 hover:underline">
         ← All contestants
       </Link>
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <Panel title={contestant.displayName || contestant.user.email} className="lg:col-span-2">
+        <Panel title={name} className="lg:col-span-2">
           <div className="mb-5 border-b border-stone-100 pb-5">
             <PhotoUploader
               uploadAction={uploadContestantPhoto.bind(null, id, cid)}
               removeAction={removeContestantPhoto.bind(null, id, cid)}
               url={photoUrl(contestant)}
-              name={contestant.displayName || contestant.user.email}
+              name={name}
               hint="Judges see this photo while scoring. As director you can replace it any time, for example with a photo taken at check-in."
             />
           </div>
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
             <div>
               <dt className="text-stone-500">Email</dt>
-              <dd className="break-all">{contestant.user.email}</dd>
+              <dd className="break-all">{contestant.user?.email ?? <span className="text-stone-500">Walk-in (no account)</span>}</dd>
+            </div>
+            <div>
+              <dt className="text-stone-500">Division</dt>
+              <dd>
+                {contestant.ageGroup ? contestant.ageGroup.name : <span className="text-stone-500">No division</span>}
+                {range && <span className="block text-xs text-stone-500">{range}</span>}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-stone-500">Status</dt>
+              <dd>{contestant.registeredAt ? <Badge tone="green">Registered</Badge> : <Badge tone="amber">Not submitted</Badge>}</dd>
             </div>
             <div>
               <dt className="text-stone-500">Date of birth</dt>
@@ -70,16 +101,14 @@ export default async function ContestantDetail({ params }) {
               <dt className="text-stone-500">Age on event day</dt>
               <dd>{contestant.dateOfBirth ? ageOn(contestant.dateOfBirth, eligibilityDate(pageant)) : "—"}</dd>
             </div>
-            <div>
-              <dt className="text-stone-500">Status</dt>
-              <dd>{contestant.registeredAt ? <Badge tone="green">Registered</Badge> : <Badge tone="amber">Not submitted</Badge>}</dd>
-            </div>
           </dl>
           <div className="mt-5 border-t border-stone-100 pt-5">
             <ContestantAdminForm
               action={updateContestant.bind(null, id, cid)}
-              contestant={contestant}
-              ageGroups={ageGroups}
+              contestant={{ contestantNumber: contestant.contestantNumber, ageGroupId: contestant.ageGroupId }}
+              divisions={divisions.map(({ id, name, minAge, maxAge }) => ({ id, name, minAge, maxAge }))}
+              optionalEvents={optionalEvents}
+              enteredEventIds={enteredEventIds}
             />
           </div>
         </Panel>
@@ -88,11 +117,26 @@ export default async function ContestantDetail({ params }) {
           {result ? (
             <div className="text-sm">
               <p className="font-display text-4xl text-plum-800">#{result.rank}</p>
-              <p className="text-stone-600">in {contestant.ageGroup?.name ?? "unassigned"}</p>
+              <p className="text-stone-600">in {contestant.ageGroup?.name ?? "No division"}</p>
               <p className="mt-3">
-                {result.totalPoints} / {result.totalPossible} points ({result.percent}%)
+                {result.totalPoints} of {result.totalPossible} points ({result.percent}%)
               </p>
               <p className="text-xs text-stone-500">{Math.round(result.completeness * 100)}% of scores entered</p>
+              {result.outOfRange > 0 && (
+                <p className="mt-2 text-xs text-amber-700">
+                  {result.outOfRange} score(s) don't fit their category's current range and need to be scored again.
+                </p>
+              )}
+              {result.optional.length > 0 && (
+                <ul className="mt-3 grid gap-1 border-t border-stone-100 pt-3">
+                  {result.optional.map((o) => (
+                    <li key={o.eventId} className="flex justify-between gap-2">
+                      <span>{o.name}</span>
+                      <span className="tabular-nums text-stone-600">{o.percent}%</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           ) : (
             <p className="text-sm text-stone-500">Not ranked until registration is submitted.</p>
@@ -100,7 +144,7 @@ export default async function ContestantDetail({ params }) {
           <div className="mt-5 border-t border-stone-100 pt-4">
             <RemoveButton
               action={removeContestant.bind(null, id, cid)}
-              confirm="Remove this contestant from the pageant? Their registration, scores and feedback will be deleted."
+              confirm="Remove this contestant from the pageant? Their registration, photo, scores and feedback will be deleted."
               label="Remove from pageant"
             />
           </div>
@@ -124,49 +168,94 @@ export default async function ContestantDetail({ params }) {
         )}
       </Panel>
 
-      {events.map((event) => {
+      {sections.length === 0 && (
+        <Panel title="Scores">
+          <p className="text-sm text-stone-500">No categories apply to this contestant yet.</p>
+        </Panel>
+      )}
+
+      {sections.map((event) => {
+        const isOptional = event.kind === OPTIONAL;
         const feedback = contestant.feedback.filter((f) => f.eventId === event.id);
-        const eventResult = result?.events.find((e) => e.eventId === event.id);
+        const eventResult = (isOptional ? result?.optional : result?.categories)?.find((e) => e.eventId === event.id);
+        const description = eventResult
+          ? isOptional
+            ? `Optional event · ${eventResult.percent}%`
+            : `${eventResult.points} of ${eventResult.weight} points (${eventResult.percent}%)`
+          : isOptional
+            ? "Optional event"
+            : `${event.weight}% of total`;
         return (
-          <Panel
-            key={event.id}
-            title={event.name}
-            description={eventResult ? `${eventResult.points} / ${eventResult.possible} points (${eventResult.percent}%)` : undefined}
-          >
+          <Panel key={event.id} title={event.name} description={description}>
             {event.criteria.length && judges.length ? (
               <div className="-mx-5 overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="text-xs uppercase tracking-wide text-stone-500">
                     <tr>
-                      <th className="px-5 py-2 font-medium">Criterion</th>
+                      <th className="px-5 py-2 font-medium">Score</th>
                       {judges.map((j) => (
-                        <th key={j.id} className="px-3 py-2 font-medium">{j.user.name}</th>
+                        <th key={j.id} className="px-3 py-2 font-medium">
+                          {j.user.name}
+                        </th>
                       ))}
                       <th className="px-5 py-2 font-medium">Average</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100">
                     {event.criteria.map((c) => {
+                      const scale = scaleOf(c);
                       const avg = eventResult?.criteria.find((x) => x.criterionId === c.id)?.average;
                       return (
                         <tr key={c.id}>
                           <td className="px-5 py-2">
-                            {c.name} <span className="text-xs text-stone-400">/ {c.maxScore}{c.weight !== 1 && ` × ${c.weight}`}</span>
+                            {c.name}{" "}
+                            <span className="text-xs text-stone-400">
+                              {shortScale(scale)}
+                              {event.criteria.length > 1 && c.weight !== 1 && ` × ${c.weight}`}
+                            </span>
                           </td>
-                          {judges.map((j) => (
-                            <td key={j.id} className="px-3 py-2 tabular-nums">
-                              {scores.get(scoreKey(j.id, c.id)) ?? <span className="text-stone-300">—</span>}
-                            </td>
-                          ))}
+                          {judges.map((j) => {
+                            const value = scores.get(key(j.id, c.id));
+                            const bad = value != null && !isValidScore(value, scale);
+                            return (
+                              <td
+                                key={j.id}
+                                className={`px-3 py-2 tabular-nums ${bad ? "font-medium text-amber-700" : ""}`}
+                                title={bad ? "Doesn't fit the current range. Needs scoring again." : undefined}
+                              >
+                                {value ?? <span className="text-stone-300">—</span>}
+                                {bad && " !"}
+                              </td>
+                            );
+                          })}
                           <td className="px-5 py-2 font-medium tabular-nums">{avg ?? "—"}</td>
                         </tr>
                       );
                     })}
+                    {event.checklist.map((item) => (
+                      <tr key={item.id} className="text-stone-600">
+                        <td className="px-5 py-2 text-xs">{item.label}</td>
+                        {judges.map((j) => (
+                          <td key={j.id} className="px-3 py-2">
+                            {ticks.has(key(j.id, item.id)) ? (
+                              <span className="text-emerald-700" aria-label="Ticked">
+                                ✓
+                              </span>
+                            ) : (
+                              <span className="text-stone-300" aria-label="Not ticked">
+                                —
+                              </span>
+                            )}
+                          </td>
+                        ))}
+                        <td className="px-5 py-2" />
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
             ) : (
-              <p className="text-sm text-stone-500">No criteria or judges yet.</p>
+              <p className="text-sm text-stone-500">No scores or judges yet.</p>
             )}
             {feedback.length > 0 && (
               <div className="mt-4 grid gap-3 border-t border-stone-100 pt-4">

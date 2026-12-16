@@ -23,11 +23,12 @@ export default async function ManageLayout({ children, params }) {
       <Tabs
         tabs={[
           { href: base, label: "Overview", exact: true },
-          { href: `${base}/age-groups`, label: "Age groups" },
+          { href: `${base}/age-groups`, label: "Divisions" },
           { href: `${base}/questions`, label: "Bio questions" },
-          { href: `${base}/events`, label: "Events & criteria" },
+          { href: `${base}/events`, label: "Categories" },
           { href: `${base}/comments`, label: "Quick comments" },
           { href: `${base}/people`, label: "Contestants & judges" },
+          { href: `${base}/register`, label: "Register" },
           { href: `${base}/results`, label: "Results" },
         ]}
       />

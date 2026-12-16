@@ -1,59 +1,62 @@
 "use client";
 
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui";
+import { Checkbox, Field, Input, Select } from "@/components/ui";
+import { QUICK_COMMENT_MAX_LENGTH } from "@/lib/quick-comments";
 
 const QUESTION_TYPES = { SHORT_TEXT: "Short answer", LONG_TEXT: "Paragraph" };
 
-export function ItemControls({ moveUp, moveDown, remove, confirmText, isFirst, isLast }) {
+export function ItemControls({ moveUp, moveDown, remove, confirmText, isFirst, isLast, removeLabel = "Delete" }) {
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex flex-wrap items-center gap-1">
       {moveUp && (
         <ActionForm action={moveUp}>
-          <SubmitButton variant="ghost" className="!px-2" disabled={isFirst}>
-            <span aria-label="Move up">↑</span>
+          <SubmitButton variant="ghost" className="min-w-11 !px-2" disabled={isFirst}>
+            <span aria-hidden="true">↑</span><span className="sr-only">Move up</span>
           </SubmitButton>
         </ActionForm>
       )}
       {moveDown && (
         <ActionForm action={moveDown}>
-          <SubmitButton variant="ghost" className="!px-2" disabled={isLast}>
-            <span aria-label="Move down">↓</span>
+          <SubmitButton variant="ghost" className="min-w-11 !px-2" disabled={isLast}>
+            <span aria-hidden="true">↓</span><span className="sr-only">Move down</span>
           </SubmitButton>
         </ActionForm>
       )}
-      <ActionForm action={remove} confirm={confirmText}>
-        <SubmitButton variant="ghost" className="!px-2 text-red-700 hover:!bg-red-50 hover:!text-red-800">
-          Delete
-        </SubmitButton>
-      </ActionForm>
+      {remove && (
+        <ActionForm action={remove} confirm={confirmText}>
+          <SubmitButton variant="ghost" className="!px-2 text-red-700 hover:!bg-red-50 hover:!text-red-800">
+            {removeLabel}
+          </SubmitButton>
+        </ActionForm>
+      )}
     </div>
   );
 }
 
-// ---------- Age groups ----------
+// ---------- Divisions ----------
 
-function AgeGroupFields({ group }) {
+function DivisionFields({ division }) {
   return (
     <>
-      <Field label="Name" className="min-w-40 flex-1">
-        <Input name="name" required maxLength={80} defaultValue={group?.name} placeholder="e.g. Teen" />
+      <Field label="Division name" className="min-w-40 flex-1">
+        <Input name="name" required maxLength={80} defaultValue={division?.name} placeholder="e.g. Teen Miss" />
       </Field>
-      <Field label="Min age" className="w-24">
-        <Input name="minAge" type="number" min={0} max={120} required defaultValue={group?.minAge} />
+      <Field label="Min age" className="w-28">
+        <Input name="minAge" type="number" inputMode="numeric" min={0} max={120} step={1} defaultValue={division?.minAge ?? ""} placeholder="Any" />
       </Field>
-      <Field label="Max age" className="w-24">
-        <Input name="maxAge" type="number" min={0} max={120} required defaultValue={group?.maxAge} />
+      <Field label="Max age" className="w-28">
+        <Input name="maxAge" type="number" inputMode="numeric" min={0} max={120} step={1} defaultValue={division?.maxAge ?? ""} placeholder="Any" />
       </Field>
     </>
   );
 }
 
-export function AgeGroupRow({ group, update, controls }) {
+export function DivisionRow({ division, update, controls }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3 py-4">
       <ActionForm action={update} className="flex flex-1 flex-wrap items-end gap-3" showSuccess>
-        <AgeGroupFields group={group} />
+        <DivisionFields division={division} />
         <SubmitButton variant="secondary">Save</SubmitButton>
       </ActionForm>
       <ItemControls {...controls} />
@@ -61,11 +64,11 @@ export function AgeGroupRow({ group, update, controls }) {
   );
 }
 
-export function AddAgeGroup({ action }) {
+export function AddDivision({ action }) {
   return (
     <ActionForm action={action} resetOnSuccess className="flex flex-wrap items-end gap-3">
-      <AgeGroupFields />
-      <SubmitButton>Add age group</SubmitButton>
+      <DivisionFields />
+      <SubmitButton>Add division</SubmitButton>
     </ActionForm>
   );
 }
@@ -115,92 +118,13 @@ export function AddQuestion({ action }) {
   );
 }
 
-// ---------- Events ----------
-
-export function EventFields({ event }) {
-  return (
-    <>
-      <Field label="Event name">
-        <Input name="name" required maxLength={120} defaultValue={event?.name} placeholder="e.g. Private Interview" />
-      </Field>
-      <Field label="Description (shown to judges)">
-        <Textarea name="description" rows={2} maxLength={1000} defaultValue={event?.description} />
-      </Field>
-    </>
-  );
-}
-
-export function EventDetailsForm({ event, update }) {
-  return (
-    <ActionForm action={update} className="grid gap-3" showSuccess>
-      <EventFields event={event} />
-      <div>
-        <SubmitButton variant="secondary">Save event</SubmitButton>
-      </div>
-    </ActionForm>
-  );
-}
-
-export function AddEvent({ action }) {
-  return (
-    <ActionForm action={action} resetOnSuccess className="grid gap-3">
-      <EventFields />
-      <div>
-        <SubmitButton>Add event</SubmitButton>
-      </div>
-    </ActionForm>
-  );
-}
-
-// ---------- Criteria ----------
-
-function CriterionFields({ criterion }) {
-  return (
-    <>
-      <Field label="Criterion" className="min-w-40 flex-[2]">
-        <Input name="name" required maxLength={120} defaultValue={criterion?.name} placeholder="e.g. Poise" />
-      </Field>
-      <Field label="Guidance for judges" className="min-w-40 flex-[3]">
-        <Input name="description" maxLength={1000} defaultValue={criterion?.description} />
-      </Field>
-      <Field label="Max score" className="w-24">
-        <Input name="maxScore" type="number" min={1} max={100} required defaultValue={criterion?.maxScore ?? 10} />
-      </Field>
-      <Field label="Weight" className="w-24">
-        <Input name="weight" type="number" min={0.1} max={100} step={0.1} required defaultValue={criterion?.weight ?? 1} />
-      </Field>
-    </>
-  );
-}
-
-export function CriterionRow({ criterion, update, controls }) {
-  return (
-    <div className="flex flex-wrap items-end justify-between gap-3 py-3">
-      <ActionForm action={update} className="flex flex-1 flex-wrap items-end gap-3" showSuccess>
-        <CriterionFields criterion={criterion} />
-        <SubmitButton variant="secondary">Save</SubmitButton>
-      </ActionForm>
-      <ItemControls {...controls} />
-    </div>
-  );
-}
-
-export function AddCriterion({ action }) {
-  return (
-    <ActionForm action={action} resetOnSuccess className="flex flex-wrap items-end gap-3">
-      <CriterionFields />
-      <SubmitButton>Add criterion</SubmitButton>
-    </ActionForm>
-  );
-}
-
 // ---------- Quick comments ----------
 
 export function QuickCommentRow({ comment, update, controls }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 py-3">
       <ActionForm action={update} className="flex flex-1 flex-wrap items-center gap-3" showSuccess>
-        <Input name="text" required maxLength={200} defaultValue={comment.text} aria-label="Comment" className="min-w-48 flex-1" />
+        <Input name="text" required maxLength={QUICK_COMMENT_MAX_LENGTH} defaultValue={comment.text} aria-label="Comment" className="min-w-48 flex-1" />
         <SubmitButton variant="secondary">Save</SubmitButton>
       </ActionForm>
       <ItemControls {...controls} />
@@ -212,7 +136,7 @@ export function AddQuickComment({ action }) {
   return (
     <ActionForm action={action} resetOnSuccess className="flex flex-wrap items-end gap-3">
       <Field label="Comment" className="min-w-48 flex-1">
-        <Input name="text" required maxLength={200} placeholder="e.g. Great energy on stage!" />
+        <Input name="text" required maxLength={QUICK_COMMENT_MAX_LENGTH} placeholder="e.g. Great energy on stage!" />
       </Field>
       <SubmitButton>Add comment</SubmitButton>
     </ActionForm>
