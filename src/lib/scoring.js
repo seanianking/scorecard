@@ -9,26 +9,31 @@
 //    category weighted 25% earns 23.75 points.
 //  - A contestant's total is the sum over the compulsory categories offered in their division; the
 //    possible total is the sum of those categories' weights (100 when the weights add up to 100%).
-//  - Contestants are ranked within their division by total points (to 2 decimal places); ties share
-//    a rank. Totals are provisional until `completeness` reaches 1.
+//  - Contestants are ranked within their division by total points (to 2 decimal places). Ties are
+//    broken by the pageant's tie-break categories in order (src/lib/tabulation.js); anyone still tied
+//    shares the rank and is flagged `tied`. Totals are provisional until `completeness` reaches 1.
+//  - With `dropHighLow`, each criterion scored by 3 or more judges drops its single highest and single
+//    lowest score before averaging.
 //  - Optional events don't count toward the total. Each one is ranked separately among the
 //    contestants who entered it, within each division, by its result.
 
 import { isValidScore, roundTo, scaleOf } from "./scales.js";
 import { judgeScores, judgesFor } from "./assignments.js";
 import { COMPULSORY, OPTIONAL, appliesToDivision, scoresContestantIn } from "./sheet.js";
+import { exactFraction, rankWithTieBreaks } from "./tabulation.js";
 
 const NO_DIVISION = "none";
 
-function rankBy(list, value) {
-  list.sort((a, b) => value(b) - value(a));
-  list.forEach((row, i) => {
-    row.rank = i > 0 && value(row) === value(list[i - 1]) ? list[i - 1].rank : i + 1;
-  });
-  return list;
+/** Minimum scores on a criterion before the high and low are dropped. */
+export const DROP_HIGH_LOW_MIN = 3;
+
+/** The scores that count: with dropHighLow and enough judges, all but one highest and one lowest. */
+export function countedValues(values, dropHighLow) {
+  if (!dropHighLow || values.length < DROP_HIGH_LOW_MIN) return values;
+  return [...values].sort((a, b) => a - b).slice(1, -1);
 }
 
-function categoryResult(event, valuesByCriterion, judgeCount) {
+function categoryResult(event, valuesByCriterion, judgeCount, dropHighLow) {
   let earned = 0;
   let possible = 0;
   let entered = 0;
@@ -37,7 +42,8 @@ function categoryResult(event, valuesByCriterion, judgeCount) {
     const values = valuesByCriterion.get(c.id) ?? [];
     entered += values.length;
     outOfRange += values.filter((v) => !isValidScore(v, scaleOf(c))).length;
-    const average = values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+    const counted = countedValues(values, dropHighLow);
+    const average = counted.length ? counted.reduce((a, b) => a + b, 0) / counted.length : null;
     earned += (average ?? 0) * c.weight;
     possible += c.maxScore * c.weight;
     return {
@@ -47,6 +53,7 @@ function categoryResult(event, valuesByCriterion, judgeCount) {
       weight: c.weight,
       average: average === null ? null : roundTo(average, 2),
       judgesScored: values.length,
+      dropped: values.length - counted.length,
     };
   });
   const fraction = possible > 0 ? earned / possible : 0;
@@ -73,8 +80,10 @@ function categoryResult(event, valuesByCriterion, judgeCount) {
  * @param judgeCount  judges on the pageant (used when `judges` isn't given)
  * @param judges      optional judges with assignments (src/lib/assignments.js); completeness then
  *                    expects scores only from the judges assigned to each contestant and category
+ * @param dropHighLow drop each criterion's highest and lowest score when 3+ judges scored it
+ * @param tieBreakEventIds  category ids, in order, used to separate equal totals
  */
-export function computeResults({ events, contestants, scores, judgeCount = 0, judges }) {
+export function computeResults({ events, contestants, scores, judgeCount = 0, judges, dropHighLow = false, tieBreakEventIds = [] }) {
   const expectedJudges = (event, contestant) => (judges ? judgesFor(judges, event, contestant) : judgeCount);
   // contestantId -> criterionId -> number[]. With assignments, only scores from judges assigned to that
   // contestant and category count (a judge moved off a category can no longer change those scores).
@@ -102,14 +111,14 @@ export function computeResults({ events, contestants, scores, judgeCount = 0, ju
     const values = byContestant.get(contestant.id) ?? new Map();
     const categories = compulsory
       .filter((e) => appliesToDivision(e, contestant.ageGroupId))
-      .map((e) => categoryResult(e, values, expectedJudges(e, contestant)));
+      .map((e) => categoryResult(e, values, expectedJudges(e, contestant), dropHighLow));
     const totalPoints = categories.reduce((sum, c) => sum + c.fraction * c.weight, 0);
     const totalPossible = categories.reduce((sum, c) => sum + c.weight, 0);
     const entered = categories.reduce((sum, c) => sum + c.entered, 0);
     const expected = categories.reduce((sum, c) => sum + c.expected, 0);
     const optionalResults = optional
       .filter((e) => scoresContestantIn(e, contestant))
-      .map((e) => categoryResult(e, values, expectedJudges(e, contestant)));
+      .map((e) => categoryResult(e, values, expectedJudges(e, contestant), dropHighLow));
     return {
       contestant,
       categories,
@@ -117,6 +126,9 @@ export function computeResults({ events, contestants, scores, judgeCount = 0, ju
       totalPoints: roundTo(totalPoints, 2),
       totalPossible: roundTo(totalPossible, 2),
       percent: totalPossible ? roundTo((totalPoints / totalPossible) * 100, 1) : 0,
+      // Share of the possible total (0..1), for comparing across divisions in overall awards. Built from
+      // the same 2-decimal totals the division ranking uses, so the two never disagree on order.
+      overallFraction: totalPossible ? roundTo(totalPoints, 2) / roundTo(totalPossible, 2) : 0,
       completeness: expected ? Math.min(1, entered / expected) : 0,
       outOfRange: categories.reduce((sum, c) => sum + c.outOfRange, 0),
     };
@@ -128,7 +140,9 @@ export function computeResults({ events, contestants, scores, judgeCount = 0, ju
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
-  for (const list of groups.values()) rankBy(list, (r) => r.totalPoints);
+  const eventsById = new Map(events.map((e) => [e.id, e]));
+  const tieBreaks = tieBreakEventIds.map((id) => eventsById.get(id)).filter(Boolean);
+  for (const list of groups.values()) rankWithTieBreaks(list, (r) => r.totalPoints, tieBreaks);
 
   // Optional events: per event, per division, entrants ranked by result.
   const optionalStandings = optional.map((event) => {
@@ -138,10 +152,13 @@ export function computeResults({ events, contestants, scores, judgeCount = 0, ju
       if (!result) continue;
       const key = row.contestant.ageGroupId ?? NO_DIVISION;
       if (!byDivision.has(key)) byDivision.set(key, []);
-      byDivision.get(key).push({ contestant: row.contestant, result, percent: result.percent });
+      // categories/optional let the tie-breaks read this contestant's other results.
+      byDivision.get(key).push({ contestant: row.contestant, result, percent: result.percent, categories: row.categories, optional: row.optional });
     }
     // Rank on the result itself; the 1-decimal percent is only for display.
-    for (const list of byDivision.values()) rankBy(list, (r) => roundTo(r.result.fraction, 9));
+    // Same tie-breaks as a category award for this event would use (never the event itself).
+    const eventTieBreaks = tieBreaks.filter((e) => e.id !== event.id);
+    for (const list of byDivision.values()) rankWithTieBreaks(list, (r) => exactFraction(r.result.fraction), eventTieBreaks);
     return { event, groups: byDivision };
   });
 

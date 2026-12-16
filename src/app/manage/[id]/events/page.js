@@ -176,7 +176,7 @@ export default async function CategoriesPage({ params }) {
               list,
               index,
               deleteEvent,
-              `Delete “${event.name}”? Scores already entered for it will be deleted.${
+              `Delete “${event.name}”? Scores already entered for it will be deleted, along with any award for it.${
                 isCompulsory ? "" : " Contestants who entered it will be taken off it."
               }`,
             )}

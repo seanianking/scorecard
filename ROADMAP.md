@@ -20,9 +20,11 @@ These apply to every item below.
   - Later: judge PINs come with item 6.
 - [x] **2. Number scoring.** Each judge scores each category, with weights. Comments stay next to the scores.
   - Built here: judges tap a whole number then a decimal, or type a score. Each judge has their own sheet, saved as they go, on the tablet first and then to the server. Each sheet shows a weighted total: a category's score ÷ its max × its weight. A category can have several sub-scores (for example Poise and Modeling) with their own weights.
-- [~] **3. Instant tabulation.** Rankings by division, overall and supreme titles, and winners for high-point and optional events. Configurable, for example dropping each contestant's highest and lowest score, and tie-break rules.
+- [x] **3. Instant tabulation.** Rankings by division, overall and supreme titles, and winners for high-point and optional events. Configurable, for example dropping each contestant's highest and lowest score, and tie-break rules.
   - Built here: live rankings within each division (judges' scores averaged, then weighted), and a separate ranking for each optional event in each division.
-  - Not yet: overall and supreme titles, high-point winners, dropping high and low scores, tie-break rules.
+  - Built here: on the **Awards** tab the director sets up awards in announcement order. An overall award (for example High Point or Grand Supreme) ranks contestants across the chosen divisions by their share of the possible total. A category award (for example Best Talent) ranks one category or optional event. Each award has a number of places, and can skip anyone who already placed in an award above it.
+  - Built here: an option to drop each score's highest and lowest judge (when 3 or more judges scored it), and an ordered list of tie-break categories. Anyone still level after every tie-break shares the place and is flagged for the director to decide.
+  - Results update as scores sync. Contestants see the awards they placed in once results are published.
 - [x] **4. Auditing and checks.** This is what Tally Genie customers praise most.
   - A judge can't submit until every contestant has every score.
   - Out-of-range scores are flagged.

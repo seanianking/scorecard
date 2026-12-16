@@ -7,6 +7,7 @@ import { COMPULSORY, appliesToDivision } from "@/lib/sheet";
 import { setResultsPublished } from "@/app/actions/pageants";
 import ContestantPhoto from "@/components/ContestantPhoto";
 import { PublishControl } from "@/components/manage/OverviewControls";
+import { AwardsPanel, DROP_HIGH_LOW_NOTE, TieMarks } from "@/components/results/awards";
 import { Badge, EmptyState, Notice, Panel } from "@/components/ui";
 
 export const metadata = { title: "Results" };
@@ -77,7 +78,9 @@ function divisionSections(divisions, byDivision) {
 export default async function ResultsPage({ params }) {
   const { id } = await params;
   const { pageant } = await requireDirector(id);
-  const { events, divisions, groups, rows, optionalStandings, judgeCount } = await loadResults(id);
+  const { events, divisions, groups, rows, optionalStandings, judgeCount, dropHighLow, tieBreakEventIds, awards } = await loadResults(id);
+  const eventNames = new Map(events.map((e) => [e.id, e.name]));
+  const tieBreakNames = tieBreakEventIds.map((eid) => eventNames.get(eid)).filter(Boolean);
   const compulsory = events.filter((e) => e.kind === COMPULSORY);
 
   const publish =
@@ -126,6 +129,20 @@ export default async function ResultsPage({ params }) {
       )}
       {publish}
 
+      {(dropHighLow || tieBreakNames.length > 0) && (
+        <Notice>
+          {dropHighLow && <p>{DROP_HIGH_LOW_NOTE}</p>}
+          {tieBreakNames.length > 0 && (
+            <p>
+              Equal totals are separated by {tieBreakNames.length === 1 ? "the" : "these"} tie-break
+              {tieBreakNames.length === 1 ? "" : "s, in order"}: {tieBreakNames.join(", then ")}.
+            </p>
+          )}
+        </Notice>
+      )}
+
+      <AwardsPanel pageantId={id} awards={awards} divisions={divisions} />
+
       {compulsory.length === 0 && (
         <Notice tone="amber">
           There are no categories yet, so there are no totals to rank. <Link href={`/manage/${id}/events`} className="underline">Set up categories</Link>
@@ -156,7 +173,10 @@ export default async function ResultsPage({ params }) {
                   return (
                     <tr key={r.contestant.id} className="hover:bg-stone-50">
                       <td className="px-5 py-2">
-                        <Rank rank={r.rank} />
+                        <div className="flex flex-col items-start gap-1">
+                          <Rank rank={r.rank} />
+                          <TieMarks tied={r.tied} tieBrokenBy={r.tieBrokenBy} />
+                        </div>
                       </td>
                       <td className="px-3 py-2">
                         <ContestantCell pageantId={id} contestant={r.contestant} />
@@ -202,6 +222,12 @@ export default async function ResultsPage({ params }) {
           {section.division && compulsory.some((e) => !appliesToDivision(e, section.division.id)) && (
             <p className="mt-3 text-xs text-stone-500">— means the category isn't part of this division.</p>
           )}
+          {section.list.some((r) => r.tied) && (
+            <p className="mt-3 text-xs text-amber-800">
+              Tied: these contestants are still level after {tieBreakNames.length ? "every tie-break" : "their totals (no tie-breaks are set)"}.
+              The director decides their order.
+            </p>
+          )}
         </Panel>
       ))}
 
@@ -236,7 +262,10 @@ export default async function ResultsPage({ params }) {
                               {section.list.map((entry) => (
                                 <tr key={entry.contestant.id} className="hover:bg-stone-50">
                                   <td className="px-5 py-2">
-                                    <Rank rank={entry.rank} />
+                                    <div className="flex flex-col items-start gap-1">
+                                      <Rank rank={entry.rank} />
+                                      <TieMarks tied={entry.tied} />
+                                    </div>
                                   </td>
                                   <td className="px-3 py-2">
                                     <ContestantCell pageantId={id} contestant={entry.contestant} />

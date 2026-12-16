@@ -5,6 +5,7 @@ import { loadResults } from "@/lib/results";
 import { photoUrl } from "@/lib/photos";
 import { OPTIONAL } from "@/lib/sheet";
 import ContestantPhoto from "@/components/ContestantPhoto";
+import { ContestantAwards, DROP_HIGH_LOW_NOTE, awardsFor, droppedNote, ordinal } from "@/components/results/awards";
 import { Badge, ButtonLink, Notice, Panel } from "@/components/ui";
 
 const STATUS_MESSAGE = {
@@ -18,12 +19,6 @@ const ORDER = [{ sortOrder: "asc" }, { id: "asc" }];
 const NO_DIVISION = "none";
 
 const num = (value) => Number(value ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
-
-function ordinal(n) {
-  const mod100 = n % 100;
-  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
-  return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th"}`;
-}
 
 /** "1st of 6", "Tied 2nd of 6" */
 function placement(rank, list) {
@@ -53,8 +48,9 @@ function CriteriaBreakdown({ criteria }) {
       {criteria.map((c) => (
         <li key={c.criterionId} className="flex justify-between text-stone-700">
           <span>{c.name}</span>
-          <span className="tabular-nums">
+          <span className="text-right tabular-nums">
             {c.average == null ? "—" : num(c.average)} of {num(c.maxScore)}
+            {droppedNote(c) && <span className="block text-xs text-stone-500">{droppedNote(c)}</span>}
           </span>
         </li>
       ))}
@@ -84,9 +80,11 @@ export default async function CompeteHome({ params, searchParams }) {
   let result = null;
   let placementText = null;
   let optionalPlacements = [];
+  let awardPlacements = [];
+  let dropHighLow = false;
   const feedbackByEvent = new Map();
   if (showResults) {
-    const [{ rows, groups, optionalStandings }, feedback, judges] = await Promise.all([
+    const [{ rows, groups, optionalStandings, awards, dropHighLow: dropped }, feedback, judges] = await Promise.all([
       loadResults(id),
       // Empty comments are sync records, not feedback.
       db.feedback.findMany({
@@ -96,6 +94,9 @@ export default async function CompeteHome({ params, searchParams }) {
       db.judge.findMany({ where: { pageantId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true } }),
     ]);
     result = rows.find((r) => r.contestant.id === contestant.id) ?? null;
+    dropHighLow = dropped;
+    // Only this contestant's own placings: never other contestants' names or scores.
+    if (result) awardPlacements = awardsFor(awards, contestant.id);
     const group = groups.get(contestant.ageGroupId ?? NO_DIVISION) ?? [];
     if (result && group.length) placementText = placement(result.rank, group);
 
@@ -159,6 +160,15 @@ export default async function CompeteHome({ params, searchParams }) {
               </p>
             </div>
           </div>
+
+          {awardPlacements.length > 0 && (
+            <div className="mt-6 border-t border-stone-100 pt-4">
+              <h3 className="mb-2 font-semibold text-stone-900">Your awards</h3>
+              <ContestantAwards placements={awardPlacements} />
+            </div>
+          )}
+
+          {dropHighLow && <p className="mt-4 text-xs text-stone-500">{DROP_HIGH_LOW_NOTE}</p>}
 
           {result.categories.length > 0 && (
             <div className="mt-6 grid gap-5">

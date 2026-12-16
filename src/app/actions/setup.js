@@ -8,6 +8,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { auditDuringJudging, resultsLocked } from "@/lib/audit";
+import { parseTieBreaks } from "@/lib/tabulation";
 import { requireDirector } from "@/lib/access";
 import { QUESTION_TYPES } from "@/lib/constants";
 import { DEFAULT_QUICK_COMMENTS, QUICK_COMMENT_LIMIT, QUICK_COMMENT_MAX_LENGTH } from "@/lib/quick-comments";
@@ -353,13 +354,23 @@ export async function deleteEvent(pageantId, id) {
     const event = await tx.event.findFirst({ where: { id, pageantId }, select: { name: true } });
     if (!event) return;
     const scores = await tx.score.count({ where: { criterion: { eventId: id } } });
+    const awards = await tx.award.count({ where: { pageantId, eventId: id } });
     await tx.event.delete({ where: { id } });
+    // Take it out of the tie-break order too.
+    const current = await tx.pageant.findUnique({ where: { id: pageantId }, select: { tieBreakEventIds: true } });
+    const tieBreaks = parseTieBreaks(current?.tieBreakEventIds);
+    if (tieBreaks.includes(id)) {
+      await tx.pageant.update({
+        where: { id: pageantId },
+        data: { tieBreakEventIds: JSON.stringify(tieBreaks.filter((t) => t !== id)) },
+      });
+    }
     await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
       action: "SETUP_CHANGED",
       eventId: id,
       subject: `Deleted ${event.name}`,
       before: `${scores} score${scores === 1 ? "" : "s"} entered`,
-      after: "Deleted, with its scores",
+      after: awards ? `Deleted, with its scores and ${awards} award${awards === 1 ? "" : "s"}` : "Deleted, with its scores",
     });
   });
   refresh(pageantId);

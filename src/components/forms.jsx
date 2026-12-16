@@ -17,6 +17,7 @@ export function ActionForm({
   resetOnSuccess = false,
   showSuccess = false,
   resetKey, // when this changes, any message from the last submission is hidden
+  onReset, // called when resetOnSuccess clears the form, so controlled inputs can reset their state
 }) {
   const [state, formAction, isPending] = useActionState(action, null);
   const [hidden, setHidden] = useState(null);
@@ -41,7 +42,7 @@ export function ActionForm({
 
   return (
     <PendingContext.Provider value={isPending}>
-      <form ref={formRef} onSubmit={onSubmit} className={className}>
+      <form ref={formRef} onSubmit={onSubmit} onReset={onReset} className={className}>
         {children}
         {visible?.error && (
           <p role="alert" className="basis-full text-sm text-red-700 mt-2">

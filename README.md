@@ -119,11 +119,14 @@ Judges see contestants in stage order (division, then number) with their photo a
 
 - **A category's result** is the average score across the judges who scored it, divided by the maximum, times the category's weight: `average ÷ max × weight` points. With sub-scores, each is weighted by `max × weight` before dividing. The average uses only the judges who scored that contestant; a score no judge has given yet counts as 0, so results show how complete each contestant's scoring is (and mark incomplete totals provisional).
 - **The overall total** is the sum of the category points for the compulsory categories in the contestant's division, out of the sum of their weights (100 when the weights add up to 100%).
-- **Ranking** is within each division by total points (rounded to 2 decimal places). Ties share a rank. Contestants with no division are ranked together under "No division".
-- **Optional events** are ranked separately, within each division, among the contestants who entered them, by percentage.
+- **Drop high and low** (optional, on the **Awards** tab). For each score that 3 or more judges gave, the single highest and single lowest are left out before averaging.
+- **Ranking** is within each division by total points (rounded to 2 decimal places). Contestants with no division are ranked together under "No division".
+- **Tie-breaks.** Equal totals are separated by the tie-break categories set on the **Awards** tab, in order: the better result in the first one places higher, then the next. A contestant not scored in a tie-break category counts below one who was. Anyone still level shares the rank and is flagged "Tied" for the director to decide.
+- **Awards.** Set up on the **Awards** tab, in announcement order. An *overall* award ranks contestants across the chosen divisions by their percentage of the possible total, so divisions with different categories compare fairly. A *category* award ranks one category or optional event. Each has a number of places (ties can add names), and can skip anyone who already placed in an award above it. Unscored contestants can't place. An award stays provisional until everyone in its scope is fully scored; an award that skips earlier winners also stays provisional while any award above it is.
+- **Optional events** are ranked separately, within each division, among the contestants who entered them, by their result. Ties are broken by the same tie-break categories (other than the event itself).
 - Any score outside its category's current range is flagged on the judge's sheet and in results.
 
-See [src/lib/scoring.js](src/lib/scoring.js) and [src/lib/scales.js](src/lib/scales.js).
+See [src/lib/scoring.js](src/lib/scoring.js), [src/lib/tabulation.js](src/lib/tabulation.js) and [src/lib/scales.js](src/lib/scales.js).
 
 ## Project layout
 
@@ -133,6 +136,7 @@ prisma/seed.mjs             demo data (refuses to run in production)
 src/lib/auth.js             password hashing, DB-backed sessions
 src/lib/access.js           requireDirector / requireJudge / requireContestant
 src/lib/scoring.js          pure scoring and ranking logic (unit tested)
+src/lib/tabulation.js       tie-breaks and awards (unit tested)
 src/lib/scales.js           score ranges: validation, formatting, tap grid (unit tested)
 src/lib/templates.js        pageant templates (unit tested)
 src/lib/setup-checks.js     setup errors and warnings (unit tested)

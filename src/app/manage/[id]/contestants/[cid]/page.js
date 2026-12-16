@@ -11,6 +11,7 @@ import { removeContestantPhoto, uploadContestantPhoto } from "@/app/actions/phot
 import PhotoUploader from "@/components/PhotoUploader";
 import { removeContestant, updateContestant } from "@/app/actions/people";
 import { ContestantAdminForm, RemoveButton } from "@/components/manage/PeopleEditors";
+import { ContestantAwards, DROP_HIGH_LOW_NOTE, TieMarks, awardsFor, droppedNote } from "@/components/results/awards";
 import { Badge, Panel } from "@/components/ui";
 
 export const metadata = { title: "Contestant" };
@@ -39,7 +40,7 @@ export default async function ContestantDetail({ params }) {
   });
   if (!contestant) notFound();
 
-  const [questions, divisions, judges, { rows, events }] = await Promise.all([
+  const [questions, divisions, judges, { rows, events, awards, dropHighLow }] = await Promise.all([
     db.question.findMany({ where: { pageantId: id }, orderBy: ORDER }),
     db.ageGroup.findMany({ where: { pageantId: id }, orderBy: ORDER }),
     db.judge.findMany({ where: { pageantId: id }, include: { user: { select: { name: true } } }, orderBy: { createdAt: "asc" } }),
@@ -49,6 +50,7 @@ export default async function ContestantDetail({ params }) {
   const name = contestant.displayName || contestant.user?.email || "Unnamed contestant";
   const enteredEventIds = contestant.events.map((e) => e.eventId);
   const result = rows.find((r) => r.contestant.id === cid);
+  const awardPlacements = result ? awardsFor(awards, cid) : [];
   const answers = new Map(contestant.answers.map((a) => [a.questionId, a.value]));
   const key = (judgeId, itemId) => `${judgeId}:${itemId}`;
   const scores = new Map(contestant.scores.map((s) => [key(s.judgeId, s.criterionId), s.value]));
@@ -118,6 +120,12 @@ export default async function ContestantDetail({ params }) {
             <div className="text-sm">
               <p className="font-display text-4xl text-plum-800">#{result.rank}</p>
               <p className="text-stone-600">in {contestant.ageGroup?.name ?? "No division"}</p>
+              {(result.tied || result.tieBrokenBy) && (
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <TieMarks tied={result.tied} tieBrokenBy={result.tieBrokenBy} />
+                  {result.tied && <span className="text-xs text-stone-500">Still level after the tie-breaks. You decide.</span>}
+                </div>
+              )}
               <p className="mt-3">
                 {result.totalPoints} of {result.totalPossible} points ({result.percent}%)
               </p>
@@ -127,6 +135,24 @@ export default async function ContestantDetail({ params }) {
                   {result.outOfRange} score(s) don't fit their category's current range and need to be scored again.
                 </p>
               )}
+              {awardPlacements.length > 0 && (
+                <div className="mt-3 border-t border-stone-100 pt-3">
+                  <p className="mb-1 font-medium text-stone-700">Awards</p>
+                  <ContestantAwards placements={awardPlacements} />
+                  {awardPlacements.some((p) => p.winner.tieBrokenBy) && (
+                    <ul className="mt-1 text-xs text-stone-500">
+                      {awardPlacements
+                        .filter((p) => p.winner.tieBrokenBy)
+                        .map((p) => (
+                          <li key={p.award.id}>
+                            {p.award.name}: placed on {p.winner.tieBrokenBy} tie-break
+                          </li>
+                        ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+              {dropHighLow && <p className="mt-3 text-xs text-stone-500">{DROP_HIGH_LOW_NOTE}</p>}
               {result.optional.length > 0 && (
                 <ul className="mt-3 grid gap-1 border-t border-stone-100 pt-3">
                   {result.optional.map((o) => (
@@ -204,7 +230,9 @@ export default async function ContestantDetail({ params }) {
                   <tbody className="divide-y divide-stone-100">
                     {event.criteria.map((c) => {
                       const scale = scaleOf(c);
-                      const avg = eventResult?.criteria.find((x) => x.criterionId === c.id)?.average;
+                      const criterionResult = eventResult?.criteria.find((x) => x.criterionId === c.id);
+                      const avg = criterionResult?.average;
+                      const dropNote = droppedNote(criterionResult);
                       return (
                         <tr key={c.id}>
                           <td className="px-5 py-2">
@@ -228,7 +256,10 @@ export default async function ContestantDetail({ params }) {
                               </td>
                             );
                           })}
-                          <td className="px-5 py-2 font-medium tabular-nums">{avg ?? "—"}</td>
+                          <td className="px-5 py-2 font-medium tabular-nums">
+                            {avg ?? "—"}
+                            {dropNote && <span className="block text-xs font-normal text-stone-500">{dropNote}</span>}
+                          </td>
                         </tr>
                       );
                     })}

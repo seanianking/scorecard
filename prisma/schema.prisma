@@ -55,6 +55,10 @@ model Pageant {
   defaultScaleMin  Float     @default(1)
   defaultScaleMax  Float     @default(10)
   defaultScaleStep Float     @default(0.1)
+  // Tabulation (ROADMAP item 3). dropHighLow: with 3+ judges on a score, drop its highest and lowest.
+  // tieBreakEventIds: JSON array of category ids, compared in order to separate tied contestants.
+  dropHighLow      Boolean   @default(false)
+  tieBreakEventIds String    @default("[]")
   directorId       String
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -68,6 +72,7 @@ model Pageant {
   contestants Contestant[]
   judges      Judge[]
   auditEntries  AuditEntry[]
+  awards        Award[]
 
   @@index([directorId])
 }
@@ -85,6 +90,7 @@ model AgeGroup {
   contestants Contestant[]
   eventLinks  EventAgeGroup[]
   judgeLinks  JudgeAgeGroup[]
+  awardLinks  AwardAgeGroup[]
 
   @@index([pageantId])
 }
@@ -124,6 +130,7 @@ model Event {
   quickComments QuickComment[]
   entrants      ContestantEvent[]
   judgeLinks    JudgeEvent[]
+  awards        Award[]
 
   @@index([pageantId])
 }
@@ -374,4 +381,36 @@ model Feedback {
 
   @@unique([judgeId, contestantId, eventId])
   @@index([contestantId])
+}
+
+// A title the director gives out across divisions (ROADMAP item 3). Division winners need no award.
+// OVERALL ranks contestants by their overall percentage (e.g. High Point, Grand Supreme).
+// CATEGORY ranks them by one category's result (e.g. Best Talent, Best Interview).
+model Award {
+  id           String  @id @default(cuid())
+  pageantId    String
+  name         String
+  kind         String  @default("OVERALL") // OVERALL | CATEGORY
+  eventId      String? // the category, for CATEGORY awards
+  allAgeGroups Boolean @default(true) // false = only the divisions linked in AwardAgeGroup
+  places       Int     @default(1) // how many places to announce (1 = winner only)
+  exclusive    Boolean @default(false) // skip contestants who already won an award listed above this one
+  sortOrder    Int     @default(0)
+
+  pageant   Pageant         @relation(fields: [pageantId], references: [id], onDelete: Cascade)
+  event     Event?          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ageGroups AwardAgeGroup[]
+
+  @@index([pageantId])
+}
+
+model AwardAgeGroup {
+  awardId    String
+  ageGroupId String
+
+  award    Award    @relation(fields: [awardId], references: [id], onDelete: Cascade)
+  ageGroup AgeGroup @relation(fields: [ageGroupId], references: [id], onDelete: Cascade)
+
+  @@id([awardId, ageGroupId])
+  @@index([ageGroupId])
 }
