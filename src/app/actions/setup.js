@@ -7,6 +7,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { auditDuringJudging, resultsLocked } from "@/lib/audit";
 import { requireDirector } from "@/lib/access";
 import { QUESTION_TYPES } from "@/lib/constants";
 import { DEFAULT_QUICK_COMMENTS, QUICK_COMMENT_LIMIT, QUICK_COMMENT_MAX_LENGTH } from "@/lib/quick-comments";
@@ -194,7 +195,9 @@ export async function updateDefaultScale(pageantId, _prev, formData) {
 
 // Sets every score in every category and optional event to the saved default range.
 export async function applyDefaultScale(pageantId) {
-  const { pageant } = await requireDirector(pageantId);
+  const { user, pageant } = await requireDirector(pageantId);
+  const locked = resultsLocked(pageant);
+  if (locked) return locked;
   const scale = { min: pageant.defaultScaleMin, max: pageant.defaultScaleMax, step: pageant.defaultScaleStep };
   const invalid = scaleError(scale, "Default score range");
   if (invalid) return invalid;
@@ -206,6 +209,11 @@ export async function applyDefaultScale(pageantId) {
     const { count } = await tx.criterion.updateMany({
       where,
       data: { minScore: scale.min, maxScore: scale.max, step: scale.step },
+    });
+    await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
+      action: "SETUP_CHANGED",
+      subject: "Every score's range",
+      after: describeScale(scale),
     });
     return { ok: true, count };
   });
@@ -232,21 +240,25 @@ async function duplicateEvent(pageantId, kind, name, exceptId) {
 }
 
 export async function addEvent(pageantId, kind, _prev, formData) {
-  const { pageant } = await requireDirector(pageantId);
+  const { user, pageant } = await requireDirector(pageantId);
+  const locked = resultsLocked(pageant);
+  if (locked) return locked;
   if (!KINDS.includes(kind)) return { error: "Invalid category type." };
   const { data, error } = parseForm(addEventSchema, formData);
   if (error) return { error };
   if (await duplicateEvent(pageantId, kind, data.name)) {
     return { error: `There's already ${kind === OPTIONAL ? "an optional event" : "a category"} named “${data.name}”.` };
   }
-  await db.event.create({
+  const sortOrder = await nextSortOrder("event", { pageantId });
+  await db.$transaction(async (tx) => {
+  const created = await tx.event.create({
     data: {
       pageantId,
       name: data.name,
       kind,
       weight: kind === COMPULSORY ? data.weight : 0,
       allAgeGroups: true,
-      sortOrder: await nextSortOrder("event", { pageantId }),
+      sortOrder,
       criteria: {
         create: {
           name: DEFAULT_CRITERION_NAME,
@@ -258,6 +270,13 @@ export async function addEvent(pageantId, kind, _prev, formData) {
         },
       },
     },
+  });
+  await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
+    action: "SETUP_CHANGED",
+    eventId: created.id,
+    subject: `New ${kindName(kind)}: ${data.name}`,
+    after: kind === COMPULSORY ? `${data.weight}% of total` : "Optional event",
+  });
   });
   refresh(pageantId);
   return { ok: true };
@@ -273,8 +292,10 @@ const updateEventSchema = z.object({
 const idList = z.array(z.string().min(1).max(64)).max(200);
 
 export async function updateEvent(pageantId, id, _prev, formData) {
-  await requireDirector(pageantId);
-  const event = await db.event.findFirst({ where: { id, pageantId } });
+  const { user, pageant } = await requireDirector(pageantId);
+  const locked = resultsLocked(pageant);
+  if (locked) return locked;
+  const event = await db.event.findFirst({ where: { id, pageantId }, include: { ageGroups: { select: { ageGroupId: true } } } });
   if (!event) return notFoundError;
   const { data, error } = parseForm(updateEventSchema, formData);
   if (error) return { error };
@@ -289,30 +310,58 @@ export async function updateEvent(pageantId, id, _prev, formData) {
   const valid = await db.ageGroup.findMany({ where: { pageantId, id: { in: ids } }, select: { id: true } });
   if (valid.length !== ids.length) return { error: "One of those divisions no longer exists. Refresh the page." };
 
-  await db.$transaction([
-    db.event.update({
+  // The form shows weights to 2 decimal places; saving it unchanged keeps the exact stored weight
+  // (migrated weights such as 33.333…%) rather than rounding it.
+  const weight = event.kind === COMPULSORY ? (data.weight === roundTo(event.weight, 2) ? event.weight : data.weight) : 0;
+  const divisionNames = async (all, list) => {
+    if (all) return "All divisions";
+    const rows = await db.ageGroup.findMany({ where: { pageantId, id: { in: list } }, select: { name: true } });
+    return rows.map((r) => r.name).join(", ") || "No divisions";
+  };
+  const describe = (w, divisions) => [event.kind === COMPULSORY ? `${roundTo(w, 2)}% of total` : null, divisions].filter(Boolean).join(" · ");
+  const before = describe(event.weight, await divisionNames(event.allAgeGroups, event.ageGroups.map((l) => l.ageGroupId)));
+  const after = describe(weight, await divisionNames(data.allAgeGroups, ids));
+
+  await db.$transaction(async (tx) => {
+    await tx.event.update({
       where: { id },
-      data: {
-        name: data.name,
-        description: data.description,
-        // The form shows weights to 2 decimal places; saving it unchanged keeps the exact stored weight
-        // (migrated weights such as 33.333…%) rather than rounding it.
-        weight: event.kind === COMPULSORY ? (data.weight === roundTo(event.weight, 2) ? event.weight : data.weight) : 0,
-        allAgeGroups: data.allAgeGroups,
-      },
-    }),
+      data: { name: data.name, description: data.description, weight, allAgeGroups: data.allAgeGroups },
+    });
     // The ticked divisions are kept even with "All divisions" on, so unticking it restores them.
-    db.eventAgeGroup.deleteMany({ where: { eventId: id } }),
-    db.eventAgeGroup.createMany({ data: ids.map((ageGroupId) => ({ eventId: id, ageGroupId })) }),
-  ]);
+    await tx.eventAgeGroup.deleteMany({ where: { eventId: id } });
+    await tx.eventAgeGroup.createMany({ data: ids.map((ageGroupId) => ({ eventId: id, ageGroupId })) });
+    if (before !== after || event.name !== data.name) {
+      await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
+        action: "SETUP_CHANGED",
+        eventId: id,
+        subject: data.name === event.name ? data.name : `${event.name} (renamed ${data.name})`,
+        before,
+        after,
+      });
+    }
+  });
   refresh(pageantId);
   return { ok: true, message: "Saved." };
 }
 
 export async function deleteEvent(pageantId, id) {
-  await requireDirector(pageantId);
+  const { user, pageant } = await requireDirector(pageantId);
+  const locked = resultsLocked(pageant);
+  if (locked) return locked;
   // Criteria, scores, feedback, checklist, canned comments and entries cascade with the event.
-  await db.event.deleteMany({ where: { id, pageantId } });
+  await db.$transaction(async (tx) => {
+    const event = await tx.event.findFirst({ where: { id, pageantId }, select: { name: true } });
+    if (!event) return;
+    const scores = await tx.score.count({ where: { criterion: { eventId: id } } });
+    await tx.event.delete({ where: { id } });
+    await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
+      action: "SETUP_CHANGED",
+      eventId: id,
+      subject: `Deleted ${event.name}`,
+      before: `${scores} score${scores === 1 ? "" : "s"} entered`,
+      after: "Deleted, with its scores",
+    });
+  });
   refresh(pageantId);
   return { ok: true };
 }
@@ -327,7 +376,9 @@ const criterionSchema = z.object({
 });
 
 export async function addCriterion(pageantId, eventId, _prev, formData) {
-  const { pageant } = await requireDirector(pageantId);
+  const { user, pageant } = await requireDirector(pageantId);
+  const locked = resultsLocked(pageant);
+  if (locked) return locked;
   const event = await db.event.findFirst({
     where: { id: eventId, pageantId },
     include: { criteria: { orderBy: [{ sortOrder: "desc" }, { id: "desc" }], take: 1 } },
@@ -341,24 +392,34 @@ export async function addCriterion(pageantId, eventId, _prev, formData) {
   // A new sub-score starts with the same range as the category's other scores.
   const like = event.criteria[0];
   const scale = like ? scaleOf(like) : { min: pageant.defaultScaleMin, max: pageant.defaultScaleMax, step: pageant.defaultScaleStep };
-  await db.criterion.create({
-    data: {
+  await db.$transaction(async (tx) => {
+    await tx.criterion.create({
+      data: {
+        eventId,
+        name: data.name,
+        minScore: scale.min,
+        maxScore: scale.max,
+        step: scale.step,
+        weight: 1,
+        sortOrder: (like?.sortOrder ?? -1) + 1,
+      },
+    });
+    await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
+      action: "SETUP_CHANGED",
       eventId,
-      name: data.name,
-      minScore: scale.min,
-      maxScore: scale.max,
-      step: scale.step,
-      weight: 1,
-      sortOrder: (like?.sortOrder ?? -1) + 1,
-    },
+      subject: `${event.name}: new score "${data.name}"`,
+      after: describeScale(scale),
+    });
   });
   refresh(pageantId);
   return { ok: true };
 }
 
 export async function updateCriterion(pageantId, id, _prev, formData) {
-  await requireDirector(pageantId);
-  const criterion = await db.criterion.findFirst({ where: { id, event: { pageantId } } });
+  const { user, pageant } = await requireDirector(pageantId);
+  const locked = resultsLocked(pageant);
+  if (locked) return locked;
+  const criterion = await db.criterion.findFirst({ where: { id, event: { pageantId } }, include: { event: { select: { name: true } } } });
   if (!criterion) return notFoundError;
   const { data, error } = parseForm(criterionSchema, formData);
   if (error) return { error };
@@ -372,6 +433,18 @@ export async function updateCriterion(pageantId, id, _prev, formData) {
       if (misfits) return misfitError(misfits, scale);
     }
     await tx.criterion.update({ where: { id }, data });
+    const describe = (c) => `${describeScale(scaleOf(c))}, weight ×${c.weight}`;
+    const before = describe(criterion);
+    const after = describe({ ...data });
+    if (before !== after) {
+      await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
+        action: "SETUP_CHANGED",
+        eventId: criterion.eventId,
+        subject: `${criterion.event.name}: ${data.name}`,
+        before,
+        after,
+      });
+    }
     return { ok: true };
   });
   if (result.error) return result;
@@ -380,14 +453,26 @@ export async function updateCriterion(pageantId, id, _prev, formData) {
 }
 
 export async function deleteCriterion(pageantId, id) {
-  await requireDirector(pageantId);
-  const criterion = await db.criterion.findFirst({ where: { id, event: { pageantId } } });
+  const { user, pageant } = await requireDirector(pageantId);
+  const locked = resultsLocked(pageant);
+  if (locked) return locked;
+  const criterion = await db.criterion.findFirst({ where: { id, event: { pageantId } }, include: { event: { select: { name: true } } } });
   if (!criterion) return notFoundError;
   const siblings = await db.criterion.count({ where: { eventId: criterion.eventId } });
   if (siblings <= 1) {
     return { error: "A category needs at least one score. To remove it entirely, delete the category." };
   }
-  await db.criterion.delete({ where: { id } });
+  await db.$transaction(async (tx) => {
+    const scores = await tx.score.count({ where: { criterionId: id } });
+    await tx.criterion.delete({ where: { id } });
+    await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
+      action: "SETUP_CHANGED",
+      eventId: criterion.eventId,
+      subject: `${criterion.event.name}: deleted score "${criterion.name}"`,
+      before: `${scores} score${scores === 1 ? "" : "s"} entered`,
+      after: "Deleted, with its scores",
+    });
+  });
   refresh(pageantId);
   return { ok: true };
 }

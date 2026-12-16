@@ -15,6 +15,7 @@
 //    contestants who entered it, within each division, by its result.
 
 import { isValidScore, roundTo, scaleOf } from "./scales.js";
+import { judgeScores, judgesFor } from "./assignments.js";
 import { COMPULSORY, OPTIONAL, appliesToDivision, scoresContestantIn } from "./sheet.js";
 
 const NO_DIVISION = "none";
@@ -59,7 +60,8 @@ function categoryResult(event, valuesByCriterion, judgeCount) {
     points: event.kind === COMPULSORY ? roundTo(fraction * event.weight, 2) : null,
     criteria,
     entered,
-    expected: event.criteria.length * judgeCount,
+    // A category nobody is assigned to still needs scoring, so it counts as at least one judge's worth.
+    expected: event.criteria.length * Math.max(judgeCount, 1),
     outOfRange,
   };
 }
@@ -68,12 +70,25 @@ function categoryResult(event, valuesByCriterion, judgeCount) {
  * @param events      categories in setup order, each with criteria (see src/lib/sheet.js for shapes)
  * @param contestants registered contestants: { id, ageGroupId, enteredEventIds, ...anything else }
  * @param scores      [{ judgeId, contestantId, criterionId, value }]
- * @param judgeCount  judges on the pageant
+ * @param judgeCount  judges on the pageant (used when `judges` isn't given)
+ * @param judges      optional judges with assignments (src/lib/assignments.js); completeness then
+ *                    expects scores only from the judges assigned to each contestant and category
  */
-export function computeResults({ events, contestants, scores, judgeCount }) {
-  // contestantId -> criterionId -> number[]
+export function computeResults({ events, contestants, scores, judgeCount = 0, judges }) {
+  const expectedJudges = (event, contestant) => (judges ? judgesFor(judges, event, contestant) : judgeCount);
+  // contestantId -> criterionId -> number[]. With assignments, only scores from judges assigned to that
+  // contestant and category count (a judge moved off a category can no longer change those scores).
+  const judgesById = judges ? new Map(judges.map((j) => [j.id, j])) : null;
+  const eventByCriterion = new Map(events.flatMap((e) => e.criteria.map((c) => [c.id, e])));
+  const contestantsById = new Map(contestants.map((c) => [c.id, c]));
   const byContestant = new Map();
   for (const s of scores) {
+    if (judgesById) {
+      const judge = judgesById.get(s.judgeId);
+      const event = eventByCriterion.get(s.criterionId);
+      const contestant = contestantsById.get(s.contestantId);
+      if (!judge || !event || !contestant || !judgeScores(judge, event, contestant)) continue;
+    }
     if (!byContestant.has(s.contestantId)) byContestant.set(s.contestantId, new Map());
     const m = byContestant.get(s.contestantId);
     if (!m.has(s.criterionId)) m.set(s.criterionId, []);
@@ -87,14 +102,14 @@ export function computeResults({ events, contestants, scores, judgeCount }) {
     const values = byContestant.get(contestant.id) ?? new Map();
     const categories = compulsory
       .filter((e) => appliesToDivision(e, contestant.ageGroupId))
-      .map((e) => categoryResult(e, values, judgeCount));
+      .map((e) => categoryResult(e, values, expectedJudges(e, contestant)));
     const totalPoints = categories.reduce((sum, c) => sum + c.fraction * c.weight, 0);
     const totalPossible = categories.reduce((sum, c) => sum + c.weight, 0);
     const entered = categories.reduce((sum, c) => sum + c.entered, 0);
     const expected = categories.reduce((sum, c) => sum + c.expected, 0);
     const optionalResults = optional
       .filter((e) => scoresContestantIn(e, contestant))
-      .map((e) => categoryResult(e, values, judgeCount));
+      .map((e) => categoryResult(e, values, expectedJudges(e, contestant)));
     return {
       contestant,
       categories,

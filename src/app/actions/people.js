@@ -10,6 +10,8 @@ import { requireDirector } from "@/lib/access";
 import { INVITE_ROLES } from "@/lib/constants";
 import { appliesToDivision, OPTIONAL } from "@/lib/sheet";
 import { checkbox, optionalText, parseForm } from "@/lib/validation";
+import { describeAssignment } from "@/lib/assignments";
+import { audit, auditDuringJudging, contestantLabel, resultsLocked } from "@/lib/audit";
 
 const refresh = (pageantId) => revalidatePath(`/manage/${pageantId}`, "layout");
 // Contestant changes also change judges' sheets and the contestant's own pages.
@@ -145,11 +147,22 @@ async function readOptionalEvents(pageantId, ageGroup, formData) {
 }
 
 export async function updateContestant(pageantId, contestantId, _prev, formData) {
-  await requireDirector(pageantId);
+  const { user, pageant } = await requireDirector(pageantId);
+  const locked = resultsLocked(pageant);
+  if (locked) return locked;
   const { data, error } = parseForm(contestantSchema, formData);
   if (error) return { error };
 
-  const contestant = await db.contestant.findFirst({ where: { id: contestantId, pageantId }, select: { id: true } });
+  const contestant = await db.contestant.findFirst({
+    where: { id: contestantId, pageantId },
+    select: {
+      id: true,
+      displayName: true,
+      contestantNumber: true,
+      ageGroup: { select: { name: true } },
+      events: { select: { event: { select: { name: true } } } },
+    },
+  });
   if (!contestant) return { error: "That contestant no longer exists." };
 
   let ageGroup = null;
@@ -185,6 +198,25 @@ export async function updateContestant(pageantId, contestantId, _prev, formData)
           await tx.contestantEvent.createMany({ data: eventIds.map((eventId) => ({ contestantId: contestant.id, eventId })) });
         }
       }
+      // Division, number and optional events all change what gets scored and how it's ranked.
+      const describe = (number, division, events) =>
+        [`#${number ?? "?"}`, division ?? "No division", events === null ? null : `Optional: ${events.join(", ") || "none"}`]
+          .filter(Boolean)
+          .join(" · ");
+      const newEvents = editsEvents
+        ? (await tx.event.findMany({ where: { id: { in: eventIds } }, select: { name: true } })).map((e) => e.name)
+        : null;
+      const before = describe(contestant.contestantNumber, contestant.ageGroup?.name, editsEvents ? contestant.events.map((e) => e.event.name) : null);
+      const after = describe(data.contestantNumber, ageGroup?.name, newEvents);
+      if (before !== after) {
+        await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
+          action: "CONTESTANT_CHANGED",
+          contestantId: contestant.id,
+          subject: contestant.displayName,
+          before,
+          after,
+        });
+      }
     });
   } catch (e) {
     if (e?.code === "P2002") return { error: `Number ${data.contestantNumber} was just given to someone else. Choose another.` };
@@ -196,10 +228,21 @@ export async function updateContestant(pageantId, contestantId, _prev, formData)
 }
 
 async function deleteContestant(pageantId, contestantId) {
-  await requireDirector(pageantId);
+  const { user, pageant } = await requireDirector(pageantId);
+  if (resultsLocked(pageant)) return { locked: resultsLocked(pageant) };
   const contestant = await db.contestant.findFirst({ where: { id: contestantId, pageantId } });
   if (contestant) {
-    await db.contestant.delete({ where: { id: contestant.id } });
+    await db.$transaction(async (tx) => {
+      const scores = await tx.score.count({ where: { contestantId: contestant.id } });
+      await tx.contestant.delete({ where: { id: contestant.id } });
+      await auditDuringJudging(tx, pageant, { id: user.id, name: user.name }, {
+        action: "CONTESTANT_REMOVED",
+        contestantId: contestant.id,
+        subject: contestantLabel(contestant),
+        before: `${scores} score${scores === 1 ? "" : "s"} entered`,
+        after: "Removed, with their scores",
+      });
+    });
     await deletePhoto(contestant.photoKey);
   }
   refreshAll(pageantId);
@@ -208,19 +251,153 @@ async function deleteContestant(pageantId, contestantId) {
 
 /** Removes a contestant and returns to the Contestants & judges tab. */
 export async function removeContestant(pageantId, contestantId) {
-  await deleteContestant(pageantId, contestantId);
+  const result = await deleteContestant(pageantId, contestantId);
+  if (result?.locked) return result.locked;
   redirect(`/manage/${pageantId}/people`);
 }
 
 /** Same as removeContestant, but stays where it was called from (the Register tab). */
 export async function removeContestantInPlace(pageantId, contestantId) {
   const contestant = await deleteContestant(pageantId, contestantId);
+  if (contestant?.locked) return contestant.locked;
   return { ok: true, message: contestant ? `Removed ${contestant.displayName || "the contestant"}.` : "Already removed." };
 }
 
 export async function removeJudge(pageantId, judgeId) {
-  await requireDirector(pageantId);
-  await db.judge.deleteMany({ where: { id: judgeId, pageantId } });
+  const { user, pageant } = await requireDirector(pageantId);
+  const locked = resultsLocked(pageant);
+  if (locked) return locked;
+  // The judge's scores, comments and ticks are deleted with them, so record that in the change log.
+  await db.$transaction(async (tx) => {
+    const judge = await tx.judge.findFirst({
+      where: { id: judgeId, pageantId },
+      select: { id: true, user: { select: { name: true } }, _count: { select: { scores: true } } },
+    });
+    if (!judge) return;
+    await tx.judge.delete({ where: { id: judge.id } });
+    await audit(tx, pageantId, { id: user.id, name: user.name }, {
+      action: "JUDGE_REMOVED",
+      judgeId: judge.id,
+      subject: judge.user?.name || "Unnamed judge",
+      before: `${judge._count.scores} score${judge._count.scores === 1 ? "" : "s"} entered`,
+      after: "Removed, with their scores",
+    });
+  });
   refresh(pageantId);
   return { ok: true };
+}
+
+// ---------- Judge assignments (director) ----------
+
+const assignmentSchema = z.object({ allDivisions: checkbox, allCategories: checkbox });
+const MAX_ASSIGNMENT_IDS = 200;
+const ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+/** Distinct ids from a repeated form field, or null when the list is malformed. */
+function readIds(formData, field) {
+  const values = formData.getAll(field);
+  if (values.length > MAX_ASSIGNMENT_IDS) return null;
+  if (values.some((v) => typeof v !== "string" || !ID.test(v))) return null;
+  return [...new Set(values)].sort();
+}
+
+const sameIds = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/**
+ * Chooses which divisions and categories a judge scores. Fields: allDivisions (checkbox), ageGroupId
+ * (repeated), allCategories (checkbox), eventId (repeated). The ids must belong to this pageant.
+ * Refused once the pageant is complete, and for a judge who has submitted (reopen them first).
+ */
+export async function setJudgeAssignment(pageantId, judgeId, _prev, formData) {
+  const { user, pageant } = await requireDirector(pageantId);
+  if (pageant.status === "COMPLETE") {
+    return { error: "This pageant is complete, so judge assignments can't be changed." };
+  }
+  const { data, error } = parseForm(assignmentSchema, formData);
+  if (error) return { error };
+  const ageGroupIds = data.allDivisions ? [] : readIds(formData, "ageGroupId");
+  const eventIds = data.allCategories ? [] : readIds(formData, "eventId");
+  if (!ageGroupIds || !eventIds) return { error: "Something in the form wasn't valid. Reload the page and try again." };
+  if (!data.allDivisions && !ageGroupIds.length) return { error: "Choose at least one division, or tick All divisions." };
+  if (!data.allCategories && !eventIds.length) return { error: "Choose at least one category, or tick All categories." };
+
+  const [divisions, events] = await Promise.all([
+    db.ageGroup.findMany({ where: { pageantId }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }], select: { id: true, name: true } }),
+    db.event.findMany({ where: { pageantId }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }], select: { id: true, name: true } }),
+  ]);
+  const divisionIds = new Set(divisions.map((d) => d.id));
+  const categoryIds = new Set(events.map((e) => e.id));
+  if (!ageGroupIds.every((gid) => divisionIds.has(gid)) || !eventIds.every((eid) => categoryIds.has(eid))) {
+    return { error: "One of those divisions or categories no longer exists. Reload the page and try again." };
+  }
+
+  const after = { allDivisions: data.allDivisions, allCategories: data.allCategories, ageGroupIds, eventIds };
+  const result = await db.$transaction(async (tx) => {
+    const judge = await tx.judge.findFirst({
+      where: { id: judgeId, pageantId },
+      include: {
+        user: { select: { name: true, email: true } },
+        divisions: { select: { ageGroupId: true } },
+        categories: { select: { eventId: true } },
+      },
+    });
+    if (!judge) return { error: "That judge is no longer on this pageant." };
+    const name = judge.user?.name || judge.user?.email || "This judge";
+    if (judge.submittedAt) {
+      return {
+        error: `${name} has already submitted their scores. Reopen their scores first, then change what they judge.`,
+      };
+    }
+    const before = {
+      allDivisions: judge.allDivisions,
+      allCategories: judge.allCategories,
+      ageGroupIds: judge.divisions.map((d) => d.ageGroupId).sort(),
+      eventIds: judge.categories.map((c) => c.eventId).sort(),
+    };
+    if (
+      before.allDivisions === after.allDivisions &&
+      before.allCategories === after.allCategories &&
+      sameIds(before.ageGroupIds, after.ageGroupIds) &&
+      sameIds(before.eventIds, after.eventIds)
+    ) {
+      return { ok: true, message: "No changes to save." };
+    }
+
+    // Only update while the judge is still unsubmitted, so a submission can't slip in between.
+    const { count } = await tx.judge.updateMany({
+      where: { id: judge.id, pageantId, submittedAt: null },
+      data: { allDivisions: after.allDivisions, allCategories: after.allCategories },
+    });
+    if (!count) {
+      return { error: `${name} has just submitted their scores. Reopen their scores first, then change what they judge.` };
+    }
+    await tx.judgeAgeGroup.deleteMany({ where: { judgeId: judge.id } });
+    await tx.judgeEvent.deleteMany({ where: { judgeId: judge.id } });
+    if (ageGroupIds.length) {
+      await tx.judgeAgeGroup.createMany({ data: ageGroupIds.map((ageGroupId) => ({ judgeId: judge.id, ageGroupId })) });
+    }
+    if (eventIds.length) {
+      await tx.judgeEvent.createMany({ data: eventIds.map((eventId) => ({ judgeId: judge.id, eventId })) });
+    }
+    await audit(tx, pageantId, { id: user.id, name: user.name }, {
+      action: "JUDGE_ASSIGNED",
+      judgeId: judge.id,
+      subject: name,
+      before: describeAssignment(before, divisions, events),
+      after: describeAssignment(after, divisions, events),
+    });
+    return {
+      ok: true,
+      message:
+        pageant.status === "JUDGING"
+          ? `Saved. ${name}'s tablet will ask them to refresh their sheet.`
+          : "Saved.",
+    };
+  });
+
+  if (result.ok) {
+    refresh(pageantId);
+    revalidatePath(`/judge/${pageantId}`, "layout");
+  }
+  return result;
 }

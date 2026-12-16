@@ -32,8 +32,8 @@ The seed creates a demo pageant from the **Natural** template that is mid-judgin
 | ---------------- | -------------- |
 | **Setup**        | Director configures everything. Judges can accept invites. |
 | **Registration** | Contestants accept invites and register or edit their entry. Needs at least one division. |
-| **Judging**      | Contestants can no longer register themselves. Judges enter scores and feedback. Needs a setup with no errors (see [Setup checks](#setup-checks)). |
-| **Complete**     | Scores are locked. The director can publish results to contestants. |
+| **Judging**      | Contestants can no longer register themselves. Judges enter scores and feedback, then submit. Needs a setup with no errors (see [Setup checks](#setup-checks)). |
+| **Complete**     | Scores are locked. Needs every judge to have submitted, or a reason to close anyway. The director signs off the results, then can publish them to contestants. Going back to Judging clears the sign-off and unpublishes. |
 
 Directors can register walk-in contestants on the **Register** tab in any status except Complete.
 
@@ -106,6 +106,14 @@ Judges see contestants in stage order (division, then number) with their photo a
 - If judging closes before a tablet syncs, its changes are kept on the tablet but the server refuses them.
 
 **Sync route.** The tablet sends batches to `POST /api/judge/[pageantId]/sync` (JSON, same-origin only). Each judge's section of the sheet (their scores, checklist ticks and comment for one contestant in one category) is saved as a unit with a version number that only goes up, and the newest version wins. The server checks that the judge belongs to the pageant, that judging is open, and that every score fits the category's current range, and replies per section with ok, stale (with the server's copy) or invalid. See [src/app/api/judge/[pageantId]/sync/route.js](src/app/api/judge/[pageantId]/sync/route.js) and [src/lib/sheet-sync.js](src/lib/sheet-sync.js).
+
+## Judge assignments, submission and the change log
+
+- **Assignments.** On the **Contestants & judges** tab, each judge can be set to score all divisions or chosen ones, and all categories or chosen ones. A judge's home, score sheet, progress and submission cover only what they're assigned to, and results expect scores only from the judges assigned to each contestant and category. The tab warns about any contestant and category no judge is assigned to. Contestants without a division are only scored by "All divisions" judges.
+- **Submitting.** A judge's home lists any scores still to enter. Once every assigned score is in and the tablet shows "All changes saved", they press **Submit my scores**. Their sheet is then read-only and the sync route refuses changes from them (`409 submitted`) until the director reopens their scores with a reason.
+- **Scoring tab.** A live grid of contestants × judges (✓, n of m, or — when not assigned) that refreshes every 10 seconds while judging is open, with a filter per category and a **Reopen** button for submitted judges.
+- **Closing and sign-off.** Marking the pageant complete needs every judge to have submitted, or ticking "Close judging anyway" with a reason. The director then signs off the results (full name and "I've checked these results") before they can be published.
+- **Change log.** The **Change log** tab lists, newest first, every score entered, changed or cleared, every comment and checklist change, and every submission, reopening, assignment change, status change, sign-off and publish, with who did it, when, the before and after values, and the reason where one is required. Entries are only ever added, in the same database transaction as the change. See [src/lib/audit.js](src/lib/audit.js).
 
 ## Scoring
 

@@ -84,7 +84,7 @@ export default async function ResultsPage({ params }) {
     pageant.status === "COMPLETE" ? (
       <Panel title="Share with contestants">
         <div className="flex flex-wrap items-center gap-3">
-          <PublishControl published={pageant.resultsPublished} action={setResultsPublished.bind(null, id)} />
+          <PublishControl published={pageant.resultsPublished} signedOff={Boolean(pageant.signedOffAt)} action={setResultsPublished.bind(null, id)} />
           {pageant.resultsPublished && <Badge tone="green">Results visible to contestants</Badge>}
         </div>
       </Panel>

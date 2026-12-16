@@ -5,11 +5,13 @@ import { toDateInput } from "@/lib/age";
 import { STATUS_INFO } from "@/lib/constants";
 import { setupChecks } from "@/lib/setup-checks";
 import { COMPULSORY, OPTIONAL } from "@/lib/sheet";
-import { loadCategories } from "@/lib/sheet-store";
-import { deletePageant, setResultsPublished, setStatus, updatePageant } from "@/app/actions/pageants";
+import { loadCategories, loadJudgeStatuses } from "@/lib/sheet-store";
+import { loadResults } from "@/lib/results";
+import { deletePageant, setResultsPublished, setStatus, signOffResults, updatePageant } from "@/app/actions/pageants";
 import PageantForm from "@/components/manage/PageantForm";
+import SignOffBox from "@/components/manage/SignOffBox";
 import { DeletePageant, PublishControl, StatusControl } from "@/components/manage/OverviewControls";
-import { Badge, Notice, Panel } from "@/components/ui";
+import { Badge, ButtonLink, Notice, Panel } from "@/components/ui";
 
 function plural(n, one, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
@@ -44,6 +46,7 @@ export default async function ManageOverview({ params }) {
       select: {
         id: true,
         lastSyncedAt: true,
+        submittedAt: true,
         user: { select: { name: true } },
         _count: { select: { scores: true, feedback: { where: { comment: { not: "" } } } } },
       },
@@ -89,16 +92,52 @@ export default async function ManageOverview({ params }) {
   ];
 
   const now = Date.now();
+  // Same rules as closing judging: judges with nothing to score don't count, and a judge who
+  // submitted before more work was added to their sheet is waited on again.
+  const statuses = pageant.status === "JUDGING" ? await loadJudgeStatuses(id) : [];
+  const required = statuses.filter((s) => s.total > 0);
+  const submission = {
+    total: required.length,
+    waiting: statuses
+      .filter((s) => s.waiting)
+      .map((s) => `${s.judge.name || "Unnamed judge"}${s.needsReopen ? " (reopen them: new scores were added)" : ""}`),
+  };
+
+  // Before sign-off, warn about any scores that don't fit their category's range.
+  let outOfRange = 0;
+  if (pageant.status === "COMPLETE" && !pageant.signedOffAt) {
+    const { rows } = await loadResults(id);
+    outOfRange = rows.reduce((sum, r) => sum + r.outOfRange + r.optional.reduce((s, o) => s + o.outOfRange, 0), 0);
+  }
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       <div className="grid gap-6 lg:col-span-2 content-start">
         <Panel title="Pageant status" description={STATUS_INFO[pageant.status].help}>
-          <StatusControl status={pageant.status} action={setStatus.bind(null, id)} />
+          <StatusControl
+            status={pageant.status}
+            action={setStatus.bind(null, id)}
+            submission={submission}
+            signedOff={Boolean(pageant.signedOffAt)}
+            published={pageant.resultsPublished}
+          />
           {pageant.status === "COMPLETE" && (
-            <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-stone-100 pt-5">
-              <PublishControl published={pageant.resultsPublished} action={setResultsPublished.bind(null, id)} />
-              {pageant.resultsPublished && <Badge tone="green">Results visible to contestants</Badge>}
+            <div className="mt-5 grid gap-4 border-t border-stone-100 pt-5">
+              <SignOffBox
+                action={signOffResults.bind(null, id)}
+                signedOffAt={pageant.signedOffAt?.toISOString() ?? null}
+                signedOffName={pageant.signedOffName}
+                outOfRange={outOfRange}
+                resultsHref={`/manage/${id}/results`}
+              />
+              <div className="flex flex-wrap items-center gap-3">
+                <PublishControl
+                  published={pageant.resultsPublished}
+                  signedOff={Boolean(pageant.signedOffAt)}
+                  action={setResultsPublished.bind(null, id)}
+                />
+                {pageant.resultsPublished && <Badge tone="green">Results visible to contestants</Badge>}
+              </div>
             </div>
           )}
         </Panel>
@@ -138,9 +177,16 @@ export default async function ManageOverview({ params }) {
         {showSync && (
           <Panel
             title="Judges"
+            actions={
+              judges.length > 0 && (
+                <ButtonLink href={`/manage/${id}/scoring`} variant="secondary">
+                  Open scoring grid
+                </ButtonLink>
+              )
+            }
             description={
               pageant.status === "JUDGING"
-                ? "Judges' tablets send scores automatically. Reload this page to see the latest."
+                ? "Judges' tablets send scores automatically. The Scoring tab shows a live grid of who has scored whom."
                 : "Judging is closed."
             }
           >
@@ -148,7 +194,10 @@ export default async function ManageOverview({ params }) {
               <ul className="-my-2 divide-y divide-stone-100">
                 {judges.map((j) => (
                   <li key={j.id} className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-center sm:justify-between">
-                    <span className="font-medium text-stone-800">{j.user.name}</span>
+                    <span className="flex flex-wrap items-center gap-2 font-medium text-stone-800">
+                      {j.user.name}
+                      {j.submittedAt ? <Badge tone="green">Submitted</Badge> : pageant.status === "JUDGING" && <Badge>Still scoring</Badge>}
+                    </span>
                     <span className="text-sm text-stone-500">
                       {j.lastSyncedAt ? `Last sent scores ${timeAgo(j.lastSyncedAt, now)}` : "Hasn't sent scores yet"}
                       {" · "}

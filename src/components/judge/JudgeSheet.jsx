@@ -6,14 +6,18 @@
 // and synced by useSheetSync.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import CategorySection from "@/components/judge/CategorySection";
 import ContestantPhoto from "@/components/ContestantPhoto";
 import SyncStatus from "@/components/judge/SyncStatus";
 import { useSheetSync } from "@/components/judge/useSheetSync";
+import { missingScores } from "@/lib/assignments";
 import { categoriesForContestant, scoresContestantIn, sectionStatus, sheetTotal } from "@/lib/sheet";
 import { emptySection, nextVersion, sectionKey, toEntry } from "@/lib/sheet-sync";
 
 const ALL = "all";
+// The sheet's lists are already narrowed to this judge's assignment, so check them as if unrestricted.
+const WHOLE_SHEET = { allDivisions: true, allCategories: true, ageGroupIds: [], eventIds: [] };
 const STATUS_DOT = {
   done: "bg-emerald-500",
   started: "bg-amber-400",
@@ -36,6 +40,7 @@ export default function JudgeSheet({
   pageant,
   judgeName,
   storagePrefix,
+  parkedPrefix,
   divisions,
   events,
   generalComments,
@@ -67,12 +72,17 @@ export default function JudgeSheet({
   const sync = useSheetSync({
     pageantId: pageant.id,
     prefix: storagePrefix,
+    parkedPrefix,
     initialSections,
     knownKeys,
     roster,
     serverNow,
   });
   const { sections } = sync;
+  const allScored = useMemo(
+    () => knownKeys.size > 0 && events.some((e) => e.criteria.length > 0) && missingScores(WHOLE_SHEET, events, contestants, sections).length === 0,
+    [knownKeys, events, contestants, sections],
+  );
 
   // Status dot per contestant, worked out once per render rather than per category.
   const categoriesById = useMemo(
@@ -210,6 +220,14 @@ export default function JudgeSheet({
       </div>
 
       {locked && <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{lockedMessage}</p>}
+      {!locked && allScored && (
+        <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-900">
+          All your scores are in. Submit them from your judging home.
+          <Link href={`/judge/${pageant.id}`} className="inline-flex min-h-11 items-center font-medium underline">
+            Go to judging home
+          </Link>
+        </p>
+      )}
       {sync.outdated && (
         <p role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           The director changed the contestant list or categories since this sheet opened.

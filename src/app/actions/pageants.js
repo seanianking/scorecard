@@ -8,10 +8,11 @@ import { requireUser } from "@/lib/auth";
 import { requireDirector } from "@/lib/access";
 import { parseDateInput } from "@/lib/age";
 import { deletePhoto } from "@/lib/photos";
-import { PAGEANT_STATUSES } from "@/lib/constants";
+import { AUDIT_REASON_MAX, audit } from "@/lib/audit";
+import { PAGEANT_STATUSES, STATUS_INFO } from "@/lib/constants";
 import { DEFAULT_SCALE } from "@/lib/scales";
 import { setupChecks } from "@/lib/setup-checks";
-import { loadCategories } from "@/lib/sheet-store";
+import { loadCategories, loadJudgeStatuses } from "@/lib/sheet-store";
 import { isTemplateKey, templatePlan } from "@/lib/templates";
 import { checkbox, optionalText, parseForm, text } from "@/lib/validation";
 
@@ -103,8 +104,15 @@ function describeErrors(errors) {
   return more > 0 ? `${shown} (and ${more} more; see the Overview tab)` : shown;
 }
 
+const STALE = "Someone else changed this pageant while you were working. Reload the page and try again.";
+
+const closeAnywaySchema = z.object({
+  closeAnyway: checkbox,
+  reason: optionalText(AUDIT_REASON_MAX),
+});
+
 export async function setStatus(pageantId, _prev, formData) {
-  const { pageant } = await requireDirector(pageantId);
+  const { user, pageant } = await requireDirector(pageantId);
   const status = formData.get("status");
   if (!PAGEANT_STATUSES.includes(status)) return { error: "Unknown status." };
   if (status === pageant.status) return { ok: true };
@@ -130,24 +138,149 @@ export async function setStatus(pageantId, _prev, formData) {
     }
   }
 
-  await db.pageant.update({
-    where: { id: pageantId },
-    // Moving out of COMPLETE automatically unpublishes results.
-    data: { status, ...(status !== "COMPLETE" && { resultsPublished: false }) },
+  // Closing judging: every judge should have submitted. The director can close anyway with a reason.
+  let notSubmitted = [];
+  let closeReason = "";
+  let requiredIds = [];
+  if (status === "COMPLETE") {
+    // Judges with nothing on their sheet don't hold things up. A judge who submitted before more work
+    // was added to their sheet (a walk-in, a new score) counts as not submitted.
+    const statuses = await loadJudgeStatuses(pageantId);
+    requiredIds = statuses.filter((s) => s.total > 0).map((s) => s.judge.id);
+    notSubmitted = statuses
+      .filter((s) => s.waiting)
+      .map((s) => `${s.judge.name || "Unnamed judge"}${s.needsReopen ? " (new scores added after they submitted)" : ""}`);
+    if (notSubmitted.length) {
+      const { data, error } = parseForm(closeAnywaySchema, formData);
+      if (error) return { error: `Reason: ${error}` };
+      if (!data.closeAnyway) {
+        return {
+          error: `Not every judge has submitted yet (waiting on ${notSubmitted.join(", ")}). Wait for them, or tick “Close judging anyway” and give a reason.`,
+        };
+      }
+      if (!data.reason) return { error: "Give a reason for closing judging before every judge has submitted." };
+      closeReason = data.reason;
+    }
+  }
+
+  const leavingComplete = pageant.status === "COMPLETE";
+  const notes = [];
+  if (leavingComplete && pageant.signedOffAt) notes.push(`sign-off by ${pageant.signedOffName || "the director"} cleared`);
+  if (leavingComplete && pageant.resultsPublished) notes.push("results hidden from contestants");
+  const afterLabel = STATUS_INFO[status].label + (notes.length ? ` (${notes.join(", ")})` : "");
+
+  const changed = await db.$transaction(async (tx) => {
+    // A judge may have been reopened since we checked; then they need to submit again (or a reason).
+    if (status === "COMPLETE" && !closeReason) {
+      const reopened = await tx.judge.count({ where: { pageantId, id: { in: requiredIds }, submittedAt: null } });
+      if (reopened > 0) return false;
+    }
+    // Only move on if nobody changed the status in the meantime (two tabs, two directors' devices).
+    const { count } = await tx.pageant.updateMany({
+      where: { id: pageantId, status: pageant.status },
+      data: {
+        status,
+        // Leaving COMPLETE unpublishes results and clears the sign-off: they'd need checking again.
+        ...(status !== "COMPLETE" && {
+          resultsPublished: false,
+          signedOffAt: null,
+          signedOffById: null,
+          signedOffName: "",
+        }),
+      },
+    });
+    if (count === 0) return false;
+    await audit(tx, pageantId, user, {
+      action: "STATUS_CHANGED",
+      subject: "Pageant status",
+      before: STATUS_INFO[pageant.status].label,
+      after: afterLabel,
+    });
+    if (closeReason) {
+      await audit(tx, pageantId, user, {
+        action: "CLOSED_WITHOUT_ALL_SUBMITTED",
+        subject: "Judging",
+        before: `Not submitted: ${notSubmitted.join(", ")}`,
+        after: "Judging closed",
+        reason: closeReason,
+      });
+    }
+    return true;
   });
+  if (!changed) return { error: STALE };
+
   revalidatePath(`/manage/${pageantId}`, "layout");
   revalidatePath(`/judge/${pageantId}`, "layout");
   revalidatePath(`/compete/${pageantId}`, "layout");
   return { ok: true };
 }
 
+const signOffSchema = z.object({
+  name: text("Your full name", 100),
+  confirm: checkbox,
+});
+
+/** The director's final sign-off: they've checked the results. Needed before publishing. */
+export async function signOffResults(pageantId, _prev, formData) {
+  const { user, pageant } = await requireDirector(pageantId);
+  if (pageant.status !== "COMPLETE") return { error: "Mark the pageant complete before signing off the results." };
+  if (pageant.signedOffAt) return { error: `These results were already signed off by ${pageant.signedOffName}.` };
+
+  const { data, error } = parseForm(signOffSchema, formData);
+  if (error) return { error };
+  if (!data.confirm) return { error: "Tick “I've checked these results” to sign off." };
+
+  const signed = await db.$transaction(async (tx) => {
+    const { count } = await tx.pageant.updateMany({
+      where: { id: pageantId, status: "COMPLETE", signedOffAt: null },
+      data: { signedOffAt: new Date(), signedOffById: user.id, signedOffName: data.name },
+    });
+    if (count === 0) return false;
+    await audit(tx, pageantId, user, {
+      action: "RESULTS_SIGNED_OFF",
+      subject: "Results",
+      before: "Not signed off",
+      after: `Signed off by ${data.name}`,
+    });
+    return true;
+  });
+  if (!signed) return { error: STALE };
+
+  revalidatePath(`/manage/${pageantId}`, "layout");
+  return { ok: true, message: "Results signed off." };
+}
+
 export async function setResultsPublished(pageantId, _prev, formData) {
-  const { pageant } = await requireDirector(pageantId);
+  const { user, pageant } = await requireDirector(pageantId);
   const publish = formData.get("publish") === "true";
   if (publish && pageant.status !== "COMPLETE") {
     return { error: "Mark the pageant complete before publishing results." };
   }
-  await db.pageant.update({ where: { id: pageantId }, data: { resultsPublished: publish } });
+  if (publish && !pageant.signedOffAt) {
+    return { error: "Sign off the results on the Overview tab before publishing them." };
+  }
+  if (publish === pageant.resultsPublished) return { ok: true };
+
+  const changed = await db.$transaction(async (tx) => {
+    const { count } = await tx.pageant.updateMany({
+      where: {
+        id: pageantId,
+        resultsPublished: pageant.resultsPublished,
+        ...(publish && { status: "COMPLETE", signedOffAt: { not: null } }),
+      },
+      data: { resultsPublished: publish },
+    });
+    if (count === 0) return false;
+    await audit(tx, pageantId, user, {
+      action: publish ? "RESULTS_PUBLISHED" : "RESULTS_UNPUBLISHED",
+      subject: "Results",
+      before: publish ? "Hidden from contestants" : "Visible to contestants",
+      after: publish ? "Visible to contestants" : "Hidden from contestants",
+    });
+    return true;
+  });
+  if (!changed) return { error: STALE };
+
   revalidatePath(`/manage/${pageantId}`, "layout");
   revalidatePath(`/compete/${pageantId}`, "layout");
   return { ok: true };

@@ -3,9 +3,11 @@ import { requireJudge } from "@/lib/access";
 import { formatAgeRange } from "@/lib/age";
 import { photoUrl } from "@/lib/photos";
 import { COMPULSORY, OPTIONAL, categoriesForContestant, scoresContestantIn, sectionFraction, sectionStatus } from "@/lib/sheet";
-import { loadCategories, loadRoster, loadSections } from "@/lib/sheet-store";
-import { queuePrefix, sectionKey } from "@/lib/sheet-sync";
+import { judgeProgress, missingScores } from "@/lib/assignments";
+import { loadCategories, loadJudge, loadRoster, loadSections, narrowToJudge } from "@/lib/sheet-store";
+import { parkedPrefix, queuePrefix, sectionKey } from "@/lib/sheet-sync";
 import ContestantPhoto from "@/components/ContestantPhoto";
+import SubmitScores, { SubmittedTime } from "@/components/judge/SubmitScores";
 import UnsyncedBanner from "@/components/judge/UnsyncedBanner";
 import { Badge, EmptyState, Notice, Panel } from "@/components/ui";
 
@@ -21,6 +23,66 @@ const STATUS_NOTICE = {
 const bigButton = "inline-flex min-h-14 items-center justify-center rounded-lg px-6 text-base font-semibold transition-colors";
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+const MISSING_SHOWN = 15;
+
+/** Submitting the finished sheet (ROADMAP item 4): what's left to score, the button, or the locked notice. */
+function SubmitPanel({ pageantId, pageant, judge, missing, progress, syncProps }) {
+  if (judge.submittedAt) {
+    return (
+      <Notice tone="green">
+        <p className="font-semibold">
+          You submitted your scores on <SubmittedTime iso={judge.submittedAt.toISOString()} />.
+        </p>
+        <p className="mt-0.5">They're locked; ask the director if something needs changing.</p>
+      </Notice>
+    );
+  }
+  if (pageant.status !== "JUDGING" || progress.total === 0) return null;
+
+  if (missing.length > 0) {
+    const scoresLeft = missing.reduce((n, m) => n + m.missing.length, 0);
+    const extra = missing.length - MISSING_SHOWN;
+    return (
+      <Panel
+        title={`${plural(scoresLeft, "score")} still to enter`}
+        description="Once every score is in, you can submit your sheet to the director."
+      >
+        <ul className="-mx-5 -my-4 divide-y divide-stone-100">
+          {missing.slice(0, MISSING_SHOWN).map(({ contestant: c, event: e, missing: gaps }) => (
+            <li key={`${c.id}:${e.id}`}>
+              <Link
+                href={`/judge/${pageantId}/score/${c.id}?event=${encodeURIComponent(e.id)}`}
+                className="flex min-h-12 items-center gap-3 px-5 py-2 text-sm hover:bg-stone-50"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="font-medium text-stone-900">
+                    #{c.contestantNumber ?? "—"} {c.displayName || "Unnamed contestant"}
+                  </span>
+                  <span className="text-stone-500"> · {e.name}</span>
+                </span>
+                {e.criteria.length > 1 && <Badge tone="amber">{plural(gaps.length, "score")} left</Badge>}
+              </Link>
+            </li>
+          ))}
+          {extra > 0 && <li className="px-5 py-3 text-sm text-stone-500">and {extra} more</li>}
+        </ul>
+      </Panel>
+    );
+  }
+
+  return (
+    <section className="flex flex-col gap-4 rounded-xl border border-emerald-200 bg-emerald-50 p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p className="font-semibold text-emerald-900">All your scores are in</p>
+        <p className="mt-0.5 text-sm text-emerald-800">
+          Submit them to the director when you're happy with them. After that they're locked unless the director reopens them.
+        </p>
+      </div>
+      <SubmitScores pageantId={pageantId} {...syncProps} />
+    </section>
+  );
+}
 
 /**
  * Progress for one contestant in the chosen scope, from this judge's saved sections.
@@ -71,11 +133,24 @@ export default async function JudgeHome({ params, searchParams }) {
   const { event: eventParam } = await searchParams;
   const { user, judge, pageant } = await requireJudge(id);
 
-  const [events, { divisions, contestants }, sections] = await Promise.all([
+  const [assigned, allEvents, { divisions, contestants: everyone }, sections] = await Promise.all([
+    loadJudge(judge.id),
     loadCategories(id),
     loadRoster(id),
     loadSections(judge.id, id),
   ]);
+  // Only the categories and contestants this judge has been assigned.
+  const { events, contestants } = narrowToJudge(assigned, allEvents, everyone);
+  const missing = missingScores(assigned, events, contestants, sections);
+  const progress = judgeProgress(assigned, events, contestants, sections);
+  const prefix = queuePrefix(user.id, judge.id);
+  // What's on this judge's sheet, so changes left on the tablet for anything else are set aside
+  // (kept, not sent) rather than refused by the server.
+  const syncProps = {
+    prefix,
+    parkedPrefix: parkedPrefix(user.id, judge.id),
+    knownKeys: contestants.flatMap((c) => events.filter((e) => scoresContestantIn(e, c)).map((e) => sectionKey(c.id, e.id))),
+  };
 
   const scope = typeof eventParam === "string" ? (events.find((e) => e.id === eventParam) ?? null) : null;
   const scopeQuery = scope ? `?event=${encodeURIComponent(scope.id)}` : "";
@@ -119,14 +194,20 @@ export default async function JudgeHome({ params, searchParams }) {
     <div className="grid gap-6">
       <UnsyncedBanner
         pageantId={id}
-        prefix={queuePrefix(user.id, judge.id)}
+        {...syncProps}
         sheetHref={firstContestant ? sheetHref(firstContestant.id) : undefined}
       />
 
       {STATUS_NOTICE[pageant.status] && <Notice tone="amber">{STATUS_NOTICE[pageant.status]}</Notice>}
 
+      <SubmitPanel pageantId={id} pageant={pageant} judge={assigned} missing={missing} progress={progress} syncProps={syncProps} />
+
       {events.length === 0 ? (
-        <EmptyState title="No categories yet">The director hasn't set up any categories to judge.</EmptyState>
+        <EmptyState title="No categories to judge yet">
+          {allEvents.length === 0
+            ? "The director hasn't set up any categories to judge."
+            : "The director hasn't given you any categories to judge yet."}
+        </EmptyState>
       ) : (
         <nav className="flex flex-wrap gap-2" aria-label="What to score">
           <Link href={`/judge/${id}`} aria-current={!scope ? "page" : undefined} className={pill(!scope)}>
@@ -149,7 +230,11 @@ export default async function JudgeHome({ params, searchParams }) {
       )}
 
       {contestants.length === 0 ? (
-        <EmptyState title="No registered contestants yet">Contestants appear here once they've registered.</EmptyState>
+        <EmptyState title="No contestants to score yet">
+          {everyone.length === 0
+            ? "Contestants appear here once they've registered."
+            : "None of the registered contestants are in the divisions and categories you've been given."}
+        </EmptyState>
       ) : (
         <div className="flex flex-col gap-4 rounded-xl border border-stone-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
           <div>

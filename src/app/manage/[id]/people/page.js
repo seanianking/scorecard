@@ -3,11 +3,14 @@ import { db } from "@/lib/db";
 import { requireDirector } from "@/lib/access";
 import { ageOn, eligibilityDate, formatAgeRange } from "@/lib/age";
 import { photoUrl } from "@/lib/photos";
-import { scoresContestantIn } from "@/lib/sheet";
-import { loadCategories, loadRoster } from "@/lib/sheet-store";
+import { describeAssignment, judgeProgress, judgesFor } from "@/lib/assignments";
+import { contestantLabel } from "@/lib/audit";
+import { OPTIONAL, scoresContestantIn } from "@/lib/sheet";
+import { loadCategories, loadJudges, loadRoster, loadSections } from "@/lib/sheet-store";
 import ContestantPhoto from "@/components/ContestantPhoto";
-import { createInvite, removeJudge, revokeInvite } from "@/app/actions/people";
+import { createInvite, removeJudge, revokeInvite, setJudgeAssignment } from "@/app/actions/people";
 import { CreateInvite, LocalTime, RemoveButton, RevokeInvite } from "@/components/manage/PeopleEditors";
+import { JudgeAssignmentEditor } from "@/components/manage/JudgeAssignment";
 import { CopyButton } from "@/components/forms";
 import { Badge, EmptyState, Notice, Panel } from "@/components/ui";
 
@@ -23,41 +26,37 @@ export default async function PeoplePage({ params }) {
   const { id } = await params;
   const { pageant } = await requireDirector(id);
 
-  const [invites, contestants, judges, categories, { contestants: roster }, scores] = await Promise.all([
+  const [invites, contestants, judges, categories, { divisions, contestants: roster }] = await Promise.all([
     db.invite.findMany({ where: { pageantId: id }, orderBy: { createdAt: "desc" } }),
     db.contestant.findMany({
       where: { pageantId: id },
       include: { ageGroup: true, user: { select: { email: true } } },
       orderBy: [{ contestantNumber: "asc" }, { createdAt: "asc" }],
     }),
-    db.judge.findMany({
-      where: { pageantId: id },
-      include: { user: { select: { name: true, email: true } } },
-      orderBy: { createdAt: "asc" },
-    }),
+    loadJudges(id),
     loadCategories(id),
     loadRoster(id),
-    db.score.findMany({
-      where: { contestant: { pageantId: id }, judge: { pageantId: id } },
-      select: { judgeId: true, contestantId: true, criterionId: true },
-    }),
   ]);
-
-  // Each judge scores every registered contestant in the compulsory categories of their division and
-  // the optional events they entered. Only scores that still count are included in the progress.
-  const criteriaByContestant = new Map(
-    roster.map((c) => [
-      c.id,
-      new Set(categories.filter((e) => scoresContestantIn(e, c)).flatMap((e) => e.criteria.map((cr) => cr.id))),
-    ]),
+  const sectionsByJudge = new Map(
+    await Promise.all(judges.map(async (j) => [j.id, await loadSections(j.id, id)])),
   );
-  let expectedPerJudge = 0;
-  for (const set of criteriaByContestant.values()) expectedPerJudge += set.size;
-  const enteredByJudge = new Map();
-  for (const s of scores) {
-    if (!criteriaByContestant.get(s.contestantId)?.has(s.criterionId)) continue;
-    enteredByJudge.set(s.judgeId, (enteredByJudge.get(s.judgeId) ?? 0) + 1);
+
+  // Compulsory categories first, then optional events, for the assignment checkboxes.
+  const assignable = [...categories.filter((e) => e.kind !== OPTIONAL), ...categories.filter((e) => e.kind === OPTIONAL)].map(
+    (e) => ({ id: e.id, name: e.name, kind: e.kind }),
+  );
+  const divisionList = divisions.map((d) => ({ id: d.id, name: d.name }));
+
+  // Contestant + category pairs that need scoring but no judge is assigned to.
+  const uncovered = [];
+  if (judges.length) {
+    for (const c of roster) {
+      for (const e of categories) {
+        if (scoresContestantIn(e, c) && judgesFor(judges, e, c) === 0) uncovered.push({ contestant: c, event: e });
+      }
+    }
   }
+  const UNCOVERED_SHOWN = 5;
 
   const registered = contestants.filter((c) => c.registeredAt);
   const asOf = eligibilityDate(pageant);
@@ -179,38 +178,93 @@ export default async function PeoplePage({ params }) {
         )}
       </Panel>
 
-      <Panel title={`Judges (${judges.length})`}>
+      <Panel
+        title={`Judges (${judges.length})`}
+        description="Choose which divisions and categories each judge scores. Judges see only their own assignment on their tablet."
+      >
+        {uncovered.length > 0 && (
+          <div className="mb-4">
+            <Notice tone="amber">
+              <p className="font-medium">
+                No judge is assigned to score{" "}
+                {uncovered.length === 1 ? "this contestant" : `these contestants (${uncovered.length} in all)`}, so
+                they won&rsquo;t get a score there:
+              </p>
+              <ul className="mt-1 list-disc pl-5">
+                {uncovered.slice(0, UNCOVERED_SHOWN).map(({ contestant, event }) => (
+                  <li key={`${contestant.id}:${event.id}`}>
+                    {contestantLabel(contestant) || "Unnamed contestant"} · {event.name}
+                  </li>
+                ))}
+              </ul>
+              {uncovered.length > UNCOVERED_SHOWN && (
+                <p className="mt-1">and {uncovered.length - UNCOVERED_SHOWN} more.</p>
+              )}
+              <p className="mt-1">Give a judge that division and category below.</p>
+            </Notice>
+          </div>
+        )}
         {judges.length ? (
           <ul className="divide-y divide-stone-100">
-            {judges.map((j) => (
-              <li key={j.id} className="flex flex-wrap items-center gap-3 py-3">
-                <div className="flex-1">
-                  <p className="font-medium text-stone-800">{j.user.name}</p>
-                  <p className="text-xs text-stone-500">{j.user.email}</p>
-                </div>
-                <div className="text-right text-xs text-stone-500">
-                  {expectedPerJudge > 0 && (
-                    <p>
-                      {enteredByJudge.get(j.id) ?? 0} of {expectedPerJudge} scores entered
-                      {" "}({Math.round(((enteredByJudge.get(j.id) ?? 0) / expectedPerJudge) * 100)}%)
-                    </p>
-                  )}
-                  <p>
-                    {j.lastSyncedAt ? (
-                      <>
-                        Last synced <LocalTime value={j.lastSyncedAt.toISOString()} />
-                      </>
-                    ) : (
-                      "Hasn't synced any scores yet"
-                    )}
-                  </p>
-                </div>
-                <RemoveButton
-                  action={removeJudge.bind(null, id, j.id)}
-                  confirm={`Remove ${j.user.name} as a judge? Their scores and feedback will be deleted.`}
-                />
-              </li>
-            ))}
+            {judges.map((j, index) => {
+              const name = j.name || j.email || `Judge ${index + 1}`;
+              const progress = judgeProgress(j, categories, roster, sectionsByJudge.get(j.id));
+              return (
+                <li key={j.id} className="py-4">
+                  <div className="flex flex-wrap items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium text-stone-800">{name}</p>
+                      {j.email && <p className="text-xs text-stone-500">{j.email}</p>}
+                      <p className="mt-1 text-sm text-stone-700">
+                        <span className="text-stone-500">Scores: </span>
+                        {describeAssignment(j, divisionList, assignable)}
+                      </p>
+                    </div>
+                    <div className="grid justify-items-end gap-1 text-right text-xs text-stone-500">
+                      {j.submittedAt ? (
+                        <Badge tone="green">
+                          Submitted&nbsp;<LocalTime value={j.submittedAt.toISOString()} />
+                        </Badge>
+                      ) : (
+                        <Badge tone="neutral">Not submitted</Badge>
+                      )}
+                      <p>
+                        {progress.total > 0
+                          ? `${progress.done} of ${progress.total} scores (${Math.round((progress.done / progress.total) * 100)}%)`
+                          : "Nothing to score yet"}
+                      </p>
+                      <p>
+                        {j.lastSyncedAt ? (
+                          <>
+                            Last synced <LocalTime value={j.lastSyncedAt.toISOString()} />
+                          </>
+                        ) : (
+                          "Hasn't synced any scores yet"
+                        )}
+                      </p>
+                    </div>
+                    <RemoveButton
+                      action={removeJudge.bind(null, id, j.id)}
+                      confirm={`Remove ${name} as a judge? Their scores and feedback will be deleted. This is recorded in the change log.`}
+                    />
+                  </div>
+                  <JudgeAssignmentEditor
+                    action={setJudgeAssignment.bind(null, id, j.id)}
+                    judge={{
+                      name,
+                      allDivisions: j.allDivisions,
+                      allCategories: j.allCategories,
+                      ageGroupIds: j.ageGroupIds,
+                      eventIds: j.eventIds,
+                      submitted: Boolean(j.submittedAt),
+                    }}
+                    divisions={divisionList}
+                    events={assignable}
+                    status={pageant.status}
+                  />
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <EmptyState title="No judges yet">Create a judge invite link above.</EmptyState>

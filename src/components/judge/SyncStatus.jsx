@@ -34,6 +34,12 @@ export function describeSync(status) {
         text: `Judging is closed · ${plural(n, "change")} not sent`,
         detail: "These changes are still on this tablet. Ask the director to reopen judging.",
       };
+    case "submitted":
+      return {
+        tone: "red",
+        text: `Scores submitted · ${plural(n, "change")} not sent`,
+        detail: "You've already submitted your scores. Ask the director to reopen them to send these changes.",
+      };
     case "storage":
       return {
         tone: "red",

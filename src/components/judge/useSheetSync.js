@@ -17,6 +17,7 @@ import {
   MAX_BATCH,
   mergeQueued,
   readQueue,
+  reconcileParked,
   retryDelay,
   toEntry,
   toSection,
@@ -55,7 +56,7 @@ function memoryStorage() {
  *
  * onResult(result, sentEntry) is called for each section the server answers for.
  */
-export function useSyncEngine({ pageantId, prefix, enabled = true, serverNow, onResult, onResponse }) {
+export function useSyncEngine({ pageantId, prefix, parkedPrefix, knownKeys, enabled = true, serverNow, onResult, onResponse }) {
   const [status, setStatus] = useState({ state: "saved", pending: 0 });
   // How far this tablet's clock is from the server's. Versions are stamped in server time so a tablet
   // whose clock is wrong can't win (or lose) "last write wins" against another device.
@@ -65,6 +66,7 @@ export function useSyncEngine({ pageantId, prefix, enabled = true, serverNow, on
   const store = useRef(null);
   // Kept apart from the store: setting a property on localStorage would save it as an item ("false").
   const inMemory = useRef(false);
+  const parkResult = useRef({ parked: 0, restored: 0 });
   const inFlight = useRef(false);
   const again = useRef(false);
   const failures = useRef(0);
@@ -91,6 +93,15 @@ export function useSyncEngine({ pageantId, prefix, enabled = true, serverNow, on
       } catch {
         store.current = memoryStorage();
         inMemory.current = true;
+      }
+      // Before anything is sent: set aside queued sections that aren't on this judge's sheet any
+      // more (kept, never deleted), and bring back any that are on it again.
+      if (parkedPrefix && knownKeys) {
+        try {
+          parkResult.current = reconcileParked(store.current, prefix, parkedPrefix, knownKeys);
+        } catch {
+          // Storage refused the move; the entries stay queued and the server will refuse them.
+        }
       }
     }
     return store.current;
@@ -164,8 +175,8 @@ export function useSyncEngine({ pageantId, prefix, enabled = true, serverNow, on
           retryIn = 30000;
           return;
         }
-        if (res.status === 409 && data?.status === "closed") {
-          setStatus({ state: "closed", pending: remaining() });
+        if (res.status === 409 && (data?.status === "closed" || data?.status === "submitted")) {
+          setStatus({ state: data.status, pending: remaining() });
           retryIn = 60000;
           return;
         }
@@ -278,14 +289,14 @@ export function useSyncEngine({ pageantId, prefix, enabled = true, serverNow, on
     };
   }, [enabled, flush, pendingEntries]);
 
-  return { status, queue, flush, getStore, now, rejectedKeys: rejected };
+  return { status, queue, flush, getStore, now, parkResult, rejectedKeys: rejected };
 }
 
 /**
  * Sheet state plus syncing. `initialSections` comes from the server (sectionKey -> section with
  * version). Unsynced sections on this tablet are merged in after the first render.
  */
-export function useSheetSync({ pageantId, prefix, initialSections, knownKeys, roster, serverNow, enabled = true }) {
+export function useSheetSync({ pageantId, prefix, parkedPrefix, initialSections, knownKeys, roster, serverNow, enabled = true }) {
   const [sections, setSections] = useState(() => new Map(Object.entries(initialSections)));
   const [problems, setProblems] = useState(() => new Map());
   const [notice, setNotice] = useState(null);
@@ -337,30 +348,25 @@ export function useSheetSync({ pageantId, prefix, initialSections, knownKeys, ro
     if (roster && data.roster && data.roster !== roster) setOutdated(true);
   }, [roster]);
 
-  const engine = useSyncEngine({ pageantId, prefix, enabled, serverNow, onResult, onResponse });
+  const engine = useSyncEngine({ pageantId, prefix, parkedPrefix, knownKeys, enabled, serverNow, onResult, onResponse });
   engineRef.current = engine;
 
   // Merge unsynced changes saved on this tablet (localStorage isn't available during server rendering).
   useEffect(() => {
     const store = engine.getStore();
+    const { parked, restored } = engine.parkResult.current;
     const queued = readQueue(store, prefix);
-    let discarded = 0;
-    for (const [key, entry] of queued) {
-      if (knownKeys && !knownKeys.has(key)) {
-        // The contestant or category is gone, or no longer applies; the server would refuse it.
-        clearQueued(store, prefix, key, entry.version);
-        queued.delete(key);
-        discarded++;
-      }
-    }
     const { merged, settled } = mergeQueued(new Map(Object.entries(initialSections)), queued);
     for (const key of settled) clearQueued(store, prefix, key, queued.get(key).version);
     if (queued.size > settled.length) setSections(merged);
-    if (discarded) {
+    if (parked) {
       setNotice(
-        `${discarded} unsent change${discarded === 1 ? " was" : "s were"} for contestants or categories no longer on your sheet, so ${discarded === 1 ? "it was" : "they were"} discarded.`,
+        `${parked} unsent change${parked === 1 ? " is" : "s are"} for contestants or categories that are no longer on your sheet. ${parked === 1 ? "It's" : "They're"} kept on this tablet and will be sent if the director puts ${parked === 1 ? "it" : "them"} back on your sheet.`,
       );
+    } else if (restored) {
+      setNotice(`${restored} change${restored === 1 ? "" : "s"} kept on this tablet ${restored === 1 ? "is" : "are"} back on your sheet and will be sent now.`);
     }
+
     // Run once per sheet.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -18,6 +18,55 @@ export function queuePrefix(userId, judgeId) {
   return `${PREFIX}:${userId}:${judgeId}:`;
 }
 
+/**
+ * Where unsent sections go when they're no longer on the judge's sheet (for example the director
+ * narrowed their assignment). They aren't sent, but they're kept, and moved back to the queue if the
+ * section returns to the sheet. Deliberately not under queuePrefix, so the sync engine ignores them.
+ */
+export function parkedPrefix(userId, judgeId) {
+  return `${PREFIX}:parked:${userId}:${judgeId}:`;
+}
+
+/** Moves an entry between the queue and the parked area (both keyed by sectionKey). */
+export function moveEntry(storage, fromPrefix, toPrefix, key) {
+  const raw = storage.getItem(fromPrefix + key);
+  if (raw === null) return;
+  const existing = storage.getItem(toPrefix + key);
+  // Keep whichever copy is newer if both exist.
+  try {
+    if (existing !== null && JSON.parse(existing).version >= JSON.parse(raw).version) {
+      storage.removeItem(fromPrefix + key);
+      return;
+    }
+  } catch {
+    // Unreadable copy: overwrite it.
+  }
+  storage.setItem(toPrefix + key, raw);
+  storage.removeItem(fromPrefix + key);
+}
+
+/**
+ * Sets aside queued sections that aren't on the judge's sheet (knownKeys) and brings back parked
+ * ones that are. Returns { parked, restored } counts.
+ */
+export function reconcileParked(storage, prefix, parked, knownKeys) {
+  let restored = 0;
+  for (const key of readQueue(storage, parked).keys()) {
+    if (knownKeys.has(key)) {
+      moveEntry(storage, parked, prefix, key);
+      restored++;
+    }
+  }
+  let parkedCount = 0;
+  for (const key of readQueue(storage, prefix).keys()) {
+    if (!knownKeys.has(key)) {
+      moveEntry(storage, prefix, parked, key);
+      parkedCount++;
+    }
+  }
+  return { parked: parkedCount, restored };
+}
+
 export function sectionKey(contestantId, eventId) {
   return `${contestantId}:${eventId}`;
 }

@@ -4,7 +4,7 @@
 // server (connection dropped, tablet put to sleep), its changes are still queued on this tablet. This
 // sends them and says so while they're waiting, so a judge never assumes unsent scores are saved.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useSyncEngine } from "@/components/judge/useSheetSync";
@@ -22,9 +22,10 @@ const TONES = {
  * @param prefix     queuePrefix(userId, judgeId) from src/lib/sheet-sync.js (the same one the sheet uses)
  * @param sheetHref  where to open the score sheet, for problems the judge has to fix there
  */
-export default function UnsyncedBanner({ pageantId, prefix, sheetHref }) {
+export default function UnsyncedBanner({ pageantId, prefix, parkedPrefix, knownKeys, sheetHref }) {
+  const known = useMemo(() => (knownKeys ? new Set(knownKeys) : undefined), [knownKeys]);
   const router = useRouter();
-  const { status } = useSyncEngine({ pageantId, prefix });
+  const { status } = useSyncEngine({ pageantId, prefix, parkedPrefix, knownKeys: known });
   const hadPending = useRef(false);
 
   // Once leftover changes reach the server, reload the list so its progress badges include them.

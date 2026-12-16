@@ -199,3 +199,23 @@ test("templates: new categories use the pageant's default score range", () => {
   }
   assert.ok(plan.events.find((e) => e.name === "Photogenic").quickComments.length > 0, "optional events keep their comments");
 });
+
+import { parkedPrefix, reconcileParked } from "../src/lib/sheet-sync.js";
+
+test("changes for sections no longer on the sheet are set aside, then restored", () => {
+  const storage = memoryStorage();
+  const prefix = queuePrefix("u", "j");
+  const parked = parkedPrefix("u", "j");
+  writeQueued(storage, prefix, { contestantId: "c1", eventId: "e1", version: 1, scores: [], ticks: [], comment: "keep me" });
+  writeQueued(storage, prefix, { contestantId: "c2", eventId: "e1", version: 1, scores: [], ticks: [], comment: "" });
+
+  // The judge's assignment narrows: c1:e1 is no longer on their sheet.
+  assert.deepEqual(reconcileParked(storage, prefix, parked, new Set(["c2:e1"])), { parked: 1, restored: 0 });
+  assert.deepEqual([...readQueue(storage, prefix).keys()], ["c2:e1"]);
+  assert.equal(readQueue(storage, parked).get("c1:e1").comment, "keep me", "kept, not deleted");
+
+  // It comes back: the change returns to the queue to be sent.
+  assert.deepEqual(reconcileParked(storage, prefix, parked, new Set(["c1:e1", "c2:e1"])), { parked: 0, restored: 1 });
+  assert.equal(readQueue(storage, prefix).get("c1:e1").comment, "keep me");
+  assert.equal(readQueue(storage, parked).size, 0);
+});

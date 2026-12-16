@@ -46,6 +46,10 @@ model Pageant {
   status           String    @default("SETUP") // SETUP | REGISTRATION | JUDGING | COMPLETE
   resultsPublished Boolean   @default(false)
   requirePhoto     Boolean   @default(false) // contestants must upload a photo to register
+  // Final sign-off of the results (ROADMAP item 4). Cleared if judging is reopened.
+  signedOffAt      DateTime?
+  signedOffById    String?
+  signedOffName    String    @default("") // name the director typed when signing off
   template         String    @default("BLANK") // NATURAL | GLITZ | SCHOLARSHIP | BLANK (see src/lib/templates.js)
   // New categories start with this score range (see src/lib/scales.js).
   defaultScaleMin  Float     @default(1)
@@ -63,6 +67,7 @@ model Pageant {
   invites       Invite[]
   contestants Contestant[]
   judges      Judge[]
+  auditEntries  AuditEntry[]
 
   @@index([directorId])
 }
@@ -79,6 +84,7 @@ model AgeGroup {
   pageant     Pageant         @relation(fields: [pageantId], references: [id], onDelete: Cascade)
   contestants Contestant[]
   eventLinks  EventAgeGroup[]
+  judgeLinks  JudgeAgeGroup[]
 
   @@index([pageantId])
 }
@@ -117,6 +123,7 @@ model Event {
   checklist     ChecklistItem[]
   quickComments QuickComment[]
   entrants      ContestantEvent[]
+  judgeLinks    JudgeEvent[]
 
   @@index([pageantId])
 }
@@ -269,6 +276,12 @@ model Judge {
   pageantId String
   userId       String
   lastSyncedAt DateTime? // last time this judge's tablet sent scores successfully
+  // What this judge scores (ROADMAP item 5). false = only the divisions/categories linked below.
+  allDivisions  Boolean   @default(true)
+  allCategories Boolean   @default(true)
+  // Set when the judge submits a complete sheet; their scores are then locked until the director
+  // reopens them (ROADMAP item 4).
+  submittedAt  DateTime?
   createdAt    DateTime  @default(now())
 
   pageant        Pageant         @relation(fields: [pageantId], references: [id], onDelete: Cascade)
@@ -276,8 +289,55 @@ model Judge {
   scores         Score[]
   feedback       Feedback[]
   checklistTicks ChecklistTick[]
+  divisions      JudgeAgeGroup[]
+  categories     JudgeEvent[]
 
   @@unique([pageantId, userId])
+}
+
+model JudgeAgeGroup {
+  judgeId    String
+  ageGroupId String
+
+  judge    Judge    @relation(fields: [judgeId], references: [id], onDelete: Cascade)
+  ageGroup AgeGroup @relation(fields: [ageGroupId], references: [id], onDelete: Cascade)
+
+  @@id([judgeId, ageGroupId])
+  @@index([ageGroupId])
+}
+
+model JudgeEvent {
+  judgeId String
+  eventId String
+
+  judge Judge @relation(fields: [judgeId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([judgeId, eventId])
+  @@index([eventId])
+}
+
+// The change log (ROADMAP item 4): who changed what, when and why. Rows are only ever added.
+// Names and labels are copied in so the log still reads correctly after people or categories are
+// removed; the ids are kept as plain strings for the same reason (no foreign keys except the pageant).
+model AuditEntry {
+  id           String   @id @default(cuid())
+  pageantId    String
+  actorId      String? // user who made the change; null for the system
+  actorName    String   @default("")
+  action       String // see src/lib/audit.js
+  judgeId      String?
+  contestantId String?
+  eventId      String?
+  subject      String   @default("") // e.g. "#12 Ava Martinez · Interview"
+  before       String   @default("")
+  after        String   @default("")
+  reason       String   @default("")
+  createdAt    DateTime @default(now())
+
+  pageant Pageant @relation(fields: [pageantId], references: [id], onDelete: Cascade)
+
+  @@index([pageantId, createdAt])
 }
 
 model Score {

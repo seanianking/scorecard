@@ -23,17 +23,16 @@ These apply to every item below.
 - [~] **3. Instant tabulation.** Rankings by division, overall and supreme titles, and winners for high-point and optional events. Configurable, for example dropping each contestant's highest and lowest score, and tie-break rules.
   - Built here: live rankings within each division (judges' scores averaged, then weighted), and a separate ranking for each optional event in each division.
   - Not yet: overall and supreme titles, high-point winners, dropping high and low scores, tie-break rules.
-- [~] **4. Auditing and checks.** This is what Tally Genie customers praise most.
+- [x] **4. Auditing and checks.** This is what Tally Genie customers praise most.
   - A judge can't submit until every contestant has every score.
   - Out-of-range scores are flagged.
   - The tabulator sees a live grid of which judges have scored which contestants.
   - Results end with a final lock and sign-off.
   - Every change records who made it, when, and why.
-  - Built here: a score range can't be changed in a way that would invalidate scores already given, and any score outside its range is flagged on the judge's sheet and in results. Results show how complete each contestant's scoring is, and the director sees how many scores each judge has entered. Scores lock when the director marks the pageant complete.
-  - Not yet: the submit check, the live grid, sign-off, and the change log.
-- [~] **5. A guided judge screen.** Each judge sees only their assigned division and categories, in stage order, with each contestant's number and photo. A clear "next contestant" button moves them along.
-  - Built here: contestants in stage order (division, then number) with their number, photo and bio. Judges can focus on one category and step through contestants with large Previous and Next buttons, or see a contestant's whole sheet.
-  - Not yet: assigning judges to particular divisions or categories.
+  - Built here: a score range can't be changed in a way that would invalidate scores already given, and any score outside its range is flagged on the judge's sheet and in results. Judges press "Submit my scores", which is only allowed once every score they're assigned is in (and this tablet has sent everything); their sheet is then locked until the director reopens it with a reason. The director's Scoring tab is a live grid of judges × contestants that refreshes every 10 seconds. Marking the pageant complete needs every judge to have submitted, or a reason to close anyway. Results must be signed off (name and a confirmation tick) before they can be published, and reopening judging clears the sign-off. The Change log tab records every score, comment and checklist change, submission, reopening, assignment change, status change, sign-off and publish, with who, when and why.
+  - Later: a separate tabulator role (comes with item 6).
+- [x] **5. A guided judge screen.** Each judge sees only their assigned division and categories, in stage order, with each contestant's number and photo. A clear "next contestant" button moves them along.
+  - Built here: contestants in stage order (division, then number) with their number, photo and bio. Judges can focus on one category and step through contestants with large Previous and Next buttons, or see a contestant's whole sheet. The director assigns each judge to all or some divisions and all or some categories (Contestants & judges tab); a judge's home, sheet, progress and submission cover only their assignment, and the director is warned about any contestant and category that no judge is assigned to.
 - [~] **6. Roles and sign-in.** Roles for director, tabulator, judge, and parent or contestant. Judges join with an event code and a PIN, with no email needed.
   - Built here: director, judge and contestant accounts, joined through invite links.
   - Not yet: tabulator and parent roles, and joining with an event code and PIN.

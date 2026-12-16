@@ -11,11 +11,11 @@ export const STATUS_INFO = {
   },
   JUDGING: {
     label: "Judging",
-    help: "Judges score each category on their tablets, and scores keep saving even if the connection drops. Contestants can no longer edit their registration, but staff can still register walk-ins on the Register tab.",
+    help: "Judges score on their tablets (scores keep saving even if the connection drops), then submit their scores once every contestant has every score. Watch their progress on the Scoring tab. Contestants can no longer edit their registration, but staff can still register walk-ins on the Register tab.",
   },
   COMPLETE: {
     label: "Complete",
-    help: "Scoring is locked. Publish results to let contestants see their placements, scores and judges' feedback.",
+    help: "Scoring is locked. Check the results, sign them off, then publish them to let contestants see their placements, scores and judges' feedback.",
   },
 };
 

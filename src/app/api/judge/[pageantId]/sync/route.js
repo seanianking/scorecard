@@ -10,11 +10,12 @@
 //   403 { status: "forbidden" }             cross-site request
 //   404 { status: "not-found" }             not a judge of this pageant
 //   409 { status: "closed" }                judging isn't open
+//   409 { status: "submitted" }             this judge submitted their scores; the director must reopen them
 
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { saveSections } from "@/lib/sheet-store";
+import { saveSections, SheetLocked } from "@/lib/sheet-store";
 import { MAX_BATCH } from "@/lib/sheet-sync";
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -88,6 +89,7 @@ export async function POST(request, { params }) {
   });
   if (!judge) return reply({ status: "not-found" }, 404);
   if (judge.pageant.status !== "JUDGING") return reply({ status: "closed" }, 409);
+  if (judge.submittedAt) return reply({ status: "submitted" }, 409);
 
   const text = await readCapped(request, MAX_BODY_BYTES);
   if (text === null) return reply({ status: "invalid", message: "Too many changes in one request." }, 413);
@@ -99,7 +101,21 @@ export async function POST(request, { params }) {
   }
   if (!parsed.success) return reply({ status: "invalid", message: "Some changes weren't in the expected format." }, 400);
 
-  const { results, roster } = await saveSections({ judge, pageant: judge.pageant, entries: parsed.data.entries });
+  let saved;
+  try {
+    saved = await saveSections({
+      judge,
+      pageant: judge.pageant,
+      actor: { id: user.id, name: user.name },
+      entries: parsed.data.entries,
+    });
+  } catch (error) {
+    // Submitted or closed part-way through. Sections already saved are kept; the tablet keeps the
+    // rest (and resends the saved ones later, which the server then treats as already saved).
+    if (error instanceof SheetLocked) return reply({ status: error.state }, 409);
+    throw error;
+  }
+  const { results, roster } = saved;
   // `now` lets the tablet stamp its changes in server time.
   return reply({ status: "ok", results, roster, now: Date.now() });
 }

@@ -29,7 +29,9 @@ export default async function ManageLayout({ children, params }) {
           { href: `${base}/comments`, label: "Quick comments" },
           { href: `${base}/people`, label: "Contestants & judges" },
           { href: `${base}/register`, label: "Register" },
+          { href: `${base}/scoring`, label: "Scoring" },
           { href: `${base}/results`, label: "Results" },
+          { href: `${base}/log`, label: "Change log" },
         ]}
       />
       {children}

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireJudge } from "@/lib/access";
 import { loadJudgeSheet } from "@/lib/sheet-store";
-import { queuePrefix } from "@/lib/sheet-sync";
+import { parkedPrefix, queuePrefix } from "@/lib/sheet-sync";
 import JudgeSheet from "@/components/judge/JudgeSheet";
 
 export const metadata = { title: "Score sheet" };
@@ -12,6 +12,8 @@ const LOCKED_MESSAGE = {
   COMPLETE: "Judging is complete, so scores are locked.",
 };
 
+const SUBMITTED_MESSAGE = "You've submitted your scores, so they're locked. Ask the director if something needs changing.";
+
 // The judge's whole score sheet for the pageant. Moving between contestants and categories happens in
 // the browser (JudgeSheet), so the sheet keeps working if the connection drops after it has loaded.
 export default async function ScorePage({ params, searchParams }) {
@@ -21,13 +23,16 @@ export default async function ScorePage({ params, searchParams }) {
 
   const sheet = await loadJudgeSheet({ judge, pageant });
   if (!sheet.contestants.some((c) => c.id === cid)) notFound();
-  const locked = pageant.status !== "JUDGING";
+  const submitted = Boolean(sheet.judge?.submittedAt);
+  const locked = pageant.status !== "JUDGING" || submitted;
+  const lockedMessage = pageant.status === "JUDGING" && submitted ? SUBMITTED_MESSAGE : LOCKED_MESSAGE[pageant.status];
 
   return (
     <JudgeSheet
       pageant={{ id: pageant.id, name: pageant.name }}
       judgeName={user.name}
       storagePrefix={queuePrefix(user.id, judge.id)}
+      parkedPrefix={parkedPrefix(user.id, judge.id)}
       divisions={sheet.divisions}
       events={sheet.events}
       generalComments={sheet.generalComments}
@@ -38,7 +43,7 @@ export default async function ScorePage({ params, searchParams }) {
       initialContestantId={cid}
       initialScope={typeof event === "string" ? event : "all"}
       locked={locked}
-      lockedMessage={LOCKED_MESSAGE[pageant.status]}
+      lockedMessage={lockedMessage}
     />
   );
 }
