@@ -115,6 +115,17 @@ Judges see contestants in stage order (division, then number) with their photo a
 - **Closing and sign-off.** Marking the pageant complete needs every judge to have submitted, or ticking "Close judging anyway" with a reason. The director then signs off the results (full name and "I've checked these results") before they can be published.
 - **Change log.** The **Change log** tab lists, newest first, every score entered, changed or cleared, every comment and checklist change, and every submission, reopening, assignment change, status change, sign-off and publish, with who did it, when, the before and after values, and the reason where one is required. Entries are only ever added, in the same database transaction as the change. See [src/lib/audit.js](src/lib/audit.js).
 
+## Print and export
+
+The **Print & export** tab (directors only) has:
+
+- **Emcee cards**: one card per division (places read from lowest to the winner; you choose how many places), then that division's optional events, then each award in the Awards tab's order.
+- **Master tally sheet** (landscape): every contestant by division with each judge's scores, category points, total, percentage and rank. Scores from a judge who isn't assigned to that contestant and category are shown but marked as not counting.
+- **Score sheets** per judge and per contestant. Contestant sheets show judges as Judge 1, 2, 3, like the contestant's own view, and the judges' comments can be left out.
+- **CSV downloads**: results (one row per contestant) and every individual score (one row per judge's score). Text that a spreadsheet would treat as a formula is defused. Each download is recorded in the change log.
+
+Printouts are ordinary pages, so use the browser's Print and choose "Save as PDF" for a PDF. Each printout is stamped as final (signed off, with who and when) or provisional. See [src/lib/output.js](src/lib/output.js).
+
 ## Scoring
 
 - **A category's result** is the average score across the judges who scored it, divided by the maximum, times the category's weight: `average ÷ max × weight` points. With sub-scores, each is weighted by `max × weight` before dividing. The average uses only the judges who scored that contestant; a score no judge has given yet counts as 0, so results show how complete each contestant's scoring is (and mark incomplete totals provisional).
@@ -137,6 +148,7 @@ src/lib/auth.js             password hashing, DB-backed sessions
 src/lib/access.js           requireDirector / requireJudge / requireContestant
 src/lib/scoring.js          pure scoring and ranking logic (unit tested)
 src/lib/tabulation.js       tie-breaks and awards (unit tested)
+src/lib/output.js           CSV export and emcee card order (unit tested)
 src/lib/scales.js           score ranges: validation, formatting, tap grid (unit tested)
 src/lib/templates.js        pageant templates (unit tested)
 src/lib/setup-checks.js     setup errors and warnings (unit tested)

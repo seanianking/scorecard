@@ -22,6 +22,7 @@ export const AUDIT = {
   CONTESTANT_CHANGED: "Contestant changed",
   CONTESTANT_REMOVED: "Contestant removed",
   JUDGE_REMOVED: "Judge removed",
+  RESULTS_EXPORTED: "Results exported",
 };
 
 /**

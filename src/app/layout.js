@@ -17,7 +17,7 @@ export default async function RootLayout({ children }) {
   return (
     <html lang="en">
       <body className={`${sans.variable} ${display.variable} font-sans antialiased min-h-screen flex flex-col`}>
-        <header className="border-b border-stone-200 bg-white">
+        <header className="border-b border-stone-200 bg-white print:hidden">
           <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
             <Link href={user ? "/dashboard" : "/"} className="font-display text-xl text-plum-800">
               Scorecard
@@ -47,7 +47,7 @@ export default async function RootLayout({ children }) {
             )}
           </div>
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">{children}</main>
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 print:max-w-none print:p-0">{children}</main>
       </body>
     </html>
   );

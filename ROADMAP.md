@@ -38,7 +38,8 @@ These apply to every item below.
 - [~] **6. Roles and sign-in.** Roles for director, tabulator, judge, and parent or contestant. Judges join with an event code and a PIN, with no email needed.
   - Built here: director, judge and contestant accounts, joined through invite links.
   - Not yet: tabulator and parent roles, and joining with an event code and PIN.
-- [ ] **7. Results output.** Emcee cards in announcement order, a printable master tally sheet, PDF score sheets per judge and per contestant, and CSV export.
+- [x] **7. Results output.** Emcee cards in announcement order, a printable master tally sheet, PDF score sheets per judge and per contestant, and CSV export.
+  - Built here: a **Print & export** tab. Emcee cards (each division's places read from lowest to winner, then its optional events, then the awards), a landscape master tally sheet with every judge's scores, score sheets per judge and per contestant (contestant sheets show judges as Judge 1, 2, 3, with comments optional), and CSV downloads of the results and of every individual score. Printouts are ordinary pages: Print, then Save as PDF. Every printout says whether the results are final (signed off) or provisional, and every CSV download goes in the change log.
 
 ## Tier 2: where we can beat them
 

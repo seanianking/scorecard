@@ -11,3 +11,36 @@ body {
   color: var(--foreground);
   background: var(--background);
 }
+
+/* Printouts (ROADMAP item 7): white page, sensible margins, keep cards and table rows whole. */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  body {
+    background: #fff;
+  }
+  .print-avoid-break {
+    break-inside: avoid;
+  }
+  .print-page-break {
+    break-after: page;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr {
+    break-inside: avoid;
+  }
+  /* Page breaks are unreliable inside flex containers (Safari), so lay the page out as plain blocks. */
+  body {
+    display: block;
+  }
+  .tally-table {
+    font-size: 7.5pt;
+  }
+  .tally-table th,
+  .tally-table td {
+    padding: 1px 3px;
+  }
+}

@@ -170,3 +170,12 @@ export function computeAwards({ rows, awards, events, tieBreakEventIds = [] }) {
     };
   });
 }
+
+/** Why an award has no winners (shown on the Results page and emcee cards), or null when it has some. */
+export function awardEmptyReason(result) {
+  if (result.winners.length) return null;
+  if (result.award.kind === CATEGORY && !result.event) return "Its category was deleted.";
+  if (result.inScope === 0) return "No contestants are in this award's divisions.";
+  if (result.scored > 0 && result.candidates === 0) return "Everyone eligible already placed in an award above.";
+  return "No one scored yet.";
+}

@@ -2,6 +2,7 @@
 // Server components (no client state), used by the director's Results and contestant pages and the
 // contestant's own Compete page.
 import Link from "next/link";
+import { awardEmptyReason } from "@/lib/tabulation";
 import { Badge, Panel } from "@/components/ui";
 
 const num = (value) => Number(value ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -80,13 +81,7 @@ export function AwardsPanel({ pageantId, awards, divisions }) {
             <p className="text-sm text-stone-500">{describeAward(a, divisions)}</p>
             {a.winners.length === 0 ? (
               <p className="mt-2 text-sm text-stone-500">
-                {a.award.kind === "CATEGORY" && !a.event
-                  ? "Its category was deleted."
-                  : a.inScope === 0
-                    ? "No contestants are in this award's divisions."
-                    : a.scored > 0 && a.candidates === 0
-                      ? "Everyone eligible already placed in an award above."
-                      : "No one scored yet."}
+                {awardEmptyReason(a)}
               </p>
             ) : (
               <ul className="mt-2 grid gap-1">

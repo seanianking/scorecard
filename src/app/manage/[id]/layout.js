@@ -10,7 +10,7 @@ export default async function ManageLayout({ children, params }) {
 
   return (
     <div>
-      <div className="mb-6">
+      <div className="mb-6 print:hidden">
         <p className="text-xs font-semibold uppercase tracking-wider text-plum-700">Directing</p>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-display text-3xl text-stone-900">{pageant.name}</h1>
@@ -20,6 +20,7 @@ export default async function ManageLayout({ children, params }) {
           {[formatDate(pageant.eventDate), pageant.location].filter(Boolean).join(" · ") || "No date or location set"}
         </p>
       </div>
+      <div className="print:hidden">
       <Tabs
         tabs={[
           { href: base, label: "Overview", exact: true },
@@ -32,9 +33,11 @@ export default async function ManageLayout({ children, params }) {
           { href: `${base}/scoring`, label: "Scoring" },
           { href: `${base}/awards`, label: "Awards" },
           { href: `${base}/results`, label: "Results" },
+          { href: `${base}/output`, label: "Print & export" },
           { href: `${base}/log`, label: "Change log" },
         ]}
       />
+      </div>
       {children}
     </div>
   );
