@@ -380,5 +380,17 @@ export function useSheetSync({ pageantId, prefix, parkedPrefix, initialSections,
     [engine, setProblem],
   );
 
-  return { sections, problems, notice, outdated, dismissNotice: () => setNotice(null), status: engine.status, now: engine.now, save };
+  return {
+    sections,
+    problems,
+    notice,
+    outdated,
+    dismissNotice: () => setNotice(null),
+    status: engine.status,
+    now: engine.now,
+    save,
+    // Where the queue really lives (localStorage, or memory when storage is blocked or full), for the
+    // no-internet transfer.
+    getStore: engine.getStore,
+  };
 }

@@ -270,9 +270,14 @@ function sectionChanges(event, before, after) {
  * block the rest) and only if it's newer than what the server has: last write wins, per section.
  * Every change is written to the change log in the same transaction, with the judge as the actor.
  *
- * Returns { results: [{ key, outcome: "saved" | "stale" | "rejected", reason?, server? }], roster }.
+ * Returns { results: [{ key, outcome: "saved" | "stale" | "rejected", reason?, server?, unchanged? }], roster }.
+ * `unchanged` marks a "saved" section the server already had at that exact version.
+ *
+ * `rejectFuture` (offline imports): refuse a version too far in the future instead of clamping it to
+ * now. A clamped version is stamped with the import time, so a transfer file imported again later
+ * would beat newer edits; a live sync can clamp safely because the tablet drops what's acknowledged.
  */
-export async function saveSections({ judge: judgeRow, pageant, actor, entries, now = Date.now() }) {
+export async function saveSections({ judge: judgeRow, pageant, actor, entries, now = Date.now(), rejectFuture = false }) {
   const [judge, categories, { contestants }] = await Promise.all([
     loadJudge(judgeRow.id),
     loadCategories(pageant.id),
@@ -301,6 +306,14 @@ export async function saveSections({ judge: judgeRow, pageant, actor, entries, n
     const checked = validateSection(event, entry);
     if (checked.error) {
       results.push({ key, outcome: "rejected", reason: checked.error });
+      continue;
+    }
+    if (rejectFuture && entry.version > now + CLOCK_TOLERANCE_MS) {
+      results.push({
+        key,
+        outcome: "rejected",
+        reason: "This tablet's clock is ahead of the server's. Let the tablet sync when it's back online.",
+      });
       continue;
     }
     const { scores, cleared, ticks, comment } = checked.data;
@@ -392,7 +405,7 @@ export async function saveSections({ judge: judgeRow, pageant, actor, entries, n
       const server = (await loadSections(judge.id, pageant.id, { contestantId: contestant.id, eventId: event.id })).get(key);
       if (server?.version === version.getTime()) {
         // The same copy was saved before (its reply was lost), so nothing changed.
-        results.push({ key, outcome: "saved" });
+        results.push({ key, outcome: "saved", unchanged: true });
       } else {
         results.push({ key, outcome: "stale", server: server ?? { scores: {}, ticks: [], comment: "", version: 0 } });
       }

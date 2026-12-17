@@ -34,7 +34,8 @@ export async function requireContestant(pageantId) {
 
 /**
  * Director or tabulator (ROADMAP item 6). Tabulators get read-only access to Scoring, Results,
- * Print & export and the Change log; every action that changes anything still uses requireDirector.
+ * Print & export and the Change log; every action that changes anything still uses requireDirector,
+ * except importing a judge's signed offline transfer (importTransfer, ROADMAP item 10).
  * Returns { user, pageant, role: "DIRECTOR" | "TABULATOR" }.
  */
 export async function requireStaff(pageantId) {

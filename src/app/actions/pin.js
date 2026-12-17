@@ -183,7 +183,9 @@ export async function resetJudgePin(pageantId, judgeId, _prev, _formData) {
   const result = await db.$transaction(async (tx) => {
     const judge = await findPinJudge(tx, pageantId, judgeId);
     if (!judge) return { error: "That judge doesn't sign in with a PIN, or is no longer on this pageant." };
-    await tx.judge.update({ where: { id: judge.id }, data: { pinHash, pinFailuresResetAt: new Date() } });
+    // A new transfer key too (made on the judge's next page load), so a key left on a shared or lost
+    // tablet can no longer sign offline transfers for this judge (ROADMAP item 10).
+    await tx.judge.update({ where: { id: judge.id }, data: { pinHash, pinFailuresResetAt: new Date(), transferKey: null } });
     // Sign out the judge's tablets: anyone holding the old PIN's session loses it.
     await tx.session.deleteMany({ where: { userId: judge.userId } });
     await audit(tx, pageantId, actorOf(user), {

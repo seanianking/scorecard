@@ -6,6 +6,8 @@ import { OPTIONAL } from "@/lib/sheet";
 import { sectionKey } from "@/lib/sheet-sync";
 import { loadSections } from "@/lib/sheet-store";
 import { reopenJudge } from "@/app/actions/judging";
+import { importTransfer } from "@/app/actions/transfer";
+import ImportTransfer from "@/components/manage/ImportTransfer";
 import ScoringAutoRefresh from "@/components/manage/ScoringAutoRefresh";
 import ScoringReopen from "@/components/manage/ScoringReopen";
 import { Badge, EmptyState, Notice, Panel } from "@/components/ui";
@@ -315,6 +317,9 @@ export default async function ScoringPage({ params, searchParams }) {
       </Panel>
 
       <Legend byScore={byScore} />
+
+      {/* Directors and tabulators: the scores are the judge's own, signed by their tablet. */}
+      <ImportTransfer action={importTransfer.bind(null, id)} judging={judging} />
     </div>
   );
 }

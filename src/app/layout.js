@@ -2,6 +2,7 @@ import { Geist, Fraunces } from "next/font/google";
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
 import { logout } from "@/app/actions/auth";
+import SignOutForm from "@/components/SignOutForm";
 import "./globals.css";
 
 const sans = Geist({ variable: "--font-sans", subsets: ["latin"] });
@@ -17,7 +18,7 @@ export default async function RootLayout({ children }) {
   return (
     <html lang="en">
       <body className={`${sans.variable} ${display.variable} font-sans antialiased min-h-screen flex flex-col`}>
-        <header className="border-b border-stone-200 bg-white print:hidden">
+        <header data-app-header="" className="border-b border-stone-200 bg-white print:hidden">
           <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
             <Link href={user ? "/dashboard" : "/"} className="font-display text-xl text-plum-800">
               Scorecard
@@ -28,9 +29,7 @@ export default async function RootLayout({ children }) {
                   Dashboard
                 </Link>
                 <span className="hidden text-stone-400 sm:inline">{user.name}</span>
-                <form action={logout}>
-                  <button className="text-stone-600 hover:text-stone-900">Sign out</button>
-                </form>
+                <SignOutForm action={logout} />
               </div>
             ) : (
               <div className="flex items-center gap-4 text-sm">

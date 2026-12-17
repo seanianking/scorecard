@@ -30,6 +30,7 @@ import {
   PinUnlockButton,
 } from "@/components/manage/PinSignIn";
 import TabulatorsPanel from "@/components/manage/TabulatorsPanel";
+import TabletUnlockPanel from "@/components/manage/TabletUnlockPanel";
 import { Badge, EmptyState, Notice, Panel } from "@/components/ui";
 
 export const metadata = { title: "Contestants & judges" };
@@ -292,6 +293,8 @@ export default async function PeoplePage({ params }) {
           <PinAddJudge action={addPinJudge.bind(null, id)} disabledReason={addJudgeBlocked} />
         </div>
       </Panel>
+
+      <TabletUnlockPanel pageantId={id} code={pageant.tabletUnlockCode} />
 
       <Panel
         title={`Judges (${judges.length})`}

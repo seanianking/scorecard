@@ -4,7 +4,7 @@ Pageant management and tabulation for directors, contestants and judges, built t
 
 - **Directors** start a pageant from a template, then set up its divisions, bio questions, categories (each worth a share of the total), optional events, score ranges, required checklists and canned comments. They invite contestants and judges by link, register walk-ins themselves, move the pageant through its stages, and publish results.
 - **Contestants** accept an invite, upload a photo, choose a division they're eligible for (checked against their date of birth on the event date), enter any optional events, and answer the bio questions. After results are published they see their placement, scores and anonymized judge feedback.
-- **Tabulators** (invited by link) watch the Scoring grid, Results, Print & export and the Change log, but can't change anything.
+- **Tabulators** (invited by link) watch the Scoring grid, Results, Print & export and the Change log. The only change they can make is importing a judge's signed scores from a tablet with no internet.
 - **Judges** sign in with an email account from an invite link, or with the pageant's event code and a 6-digit PIN at `/join` (no email needed). They score each contestant category by category on a tablet, tick the required checklist, and leave written feedback. They see the contestant's photo, number and bio while scoring, so they can confirm they have the right person on stage or in an interview. The score sheet keeps working when the connection drops.
 
 What's built and what's next: [ROADMAP.md](ROADMAP.md) (numbered items, so "item 4" always means the same thing). Background research on Hello Tiara and Tally Genie: [docs/research/competitors.md](docs/research/competitors.md).
@@ -116,11 +116,17 @@ Judges see contestants in stage order (division, then number) with their photo a
 - **Closing and sign-off.** Marking the pageant complete needs every judge to have submitted, or ticking "Close judging anyway" with a reason. The director then signs off the results (full name and "I've checked these results") before they can be published.
 - **Change log.** The **Change log** tab lists, newest first, every score entered, changed or cleared, every comment and checklist change, and every submission, reopening, assignment change, status change, sign-off and publish, with who did it, when, the before and after values, and the reason where one is required. Entries are only ever added, in the same database transaction as the change. See [src/lib/audit.js](src/lib/audit.js).
 
+## Lock mode and moving scores without internet
+
+- **Lock mode.** On a judge's tablet, **Lock this tablet** asks for a PIN the judge chooses (stored on the tablet only as a salted hash). While locked, leaving judging is blocked (links, back-swipes, the header, sign out), closing or reloading asks first, and scoring and syncing carry on. The director's **tablet unlock code** (Contestants & judges tab) also unlocks it, even offline; tablets get a hash of the code when they load a page online, and fetch the current one whenever the unlock pad is opened online. Contestant photos and the "Sign in" link (shown if the tablet was signed out) still open while locked. Lock mode guards against stray taps; for a true lock, also turn on iPad Guided Access (Settings → Accessibility → Guided Access).
+- **No internet at all.** On the judge's home page (the **No internet?** section) or on the score sheet once changes are stuck on the tablet, the judge packs every change the tablet hasn't sent into a signed transfer: a series of QR codes (with auto-play) or a file to AirDrop or share. On the **Scoring** tab, the director or a tabulator chooses the file or scans the codes with a camera (needs HTTPS or localhost) and imports it. It's saved exactly as a sync would save it: the same checks, newest change wins, refused once the judge has submitted or judging is closed. Importing twice, or the tablet syncing later, changes nothing. Each import is in the change log. Each judge's transfer key is replaced when the director resets their PIN, and signing out forgets it on that tablet.
+- **Signing.** Every judge has a random transfer key, sent only to their own tablet. Transfers are signed with HMAC-SHA256 ([src/lib/sha256.js](src/lib/sha256.js), plain JavaScript so it works over plain HTTP on a venue network) and checked against that judge's key, so a transfer can't be forged or edited without that tablet. See [src/lib/transfer.js](src/lib/transfer.js).
+
 ## Judge PINs and tabulators
 
 - **PIN sign-in.** On the **Contestants & judges** tab, the director turns on PIN sign-in, which gives the pageant an event code such as `K7M-PQ2` (no look-alike characters), and adds judges by name. Each new judge's 6-digit PIN is shown once; only a bcrypt hash is stored. Judges go to `/join`, type the event code, tap their name and enter their PIN. A PIN judge has no email or password, can only judge that one pageant, and is signed in for 3 days.
 - **Guessing limits.** 5 wrong PINs for a judge in 15 minutes lock that judge; 30 wrong PINs across the pageant lock PIN sign-in for the pageant. While locked, PINs aren't even checked. Locks are recorded in the change log, and the director can lift them, reset a judge's PIN (which signs that judge's tablet out) or change the event code (tablets already signed in stay signed in). Every attempt is kept in `PinAttempt`. See [src/lib/pin.js](src/lib/pin.js).
-- **Tabulators.** The director creates a **Tabulator** invite link. A tabulator sees only the Scoring, Results, Print & export and Change log tabs, can print and export (logged under their name), and can't reopen judges, publish or change anything. Someone who judges or competes in a pageant can't also tabulate it. Removing a tabulator takes effect on their next page load.
+- **Tabulators.** The director creates a **Tabulator** invite link. A tabulator sees only the Scoring, Results, Print & export and Change log tabs, can print and export (logged under their name), and can import a judge's signed transfer from a tablet with no internet, but can't reopen judges, publish or change anything else. Someone who judges or competes in a pageant can't also tabulate it. Removing a tabulator takes effect on their next page load.
 
 ## Print and export
 
@@ -156,6 +162,8 @@ src/lib/access.js           requireDirector / requireJudge / requireContestant
 src/lib/scoring.js          pure scoring and ranking logic (unit tested)
 src/lib/tabulation.js       tie-breaks and awards (unit tested)
 src/lib/output.js           CSV export and emcee card order (unit tested)
+src/lib/transfer.js         offline score transfers and lock hashes (unit tested)
+src/lib/sha256.js           SHA-256 / HMAC-SHA256 in plain JS (unit tested against node:crypto)
 src/lib/scales.js           score ranges: validation, formatting, tap grid (unit tested)
 src/lib/templates.js        pageant templates (unit tested)
 src/lib/setup-checks.js     setup errors and warnings (unit tested)

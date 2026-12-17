@@ -6,8 +6,11 @@ import { COMPULSORY, OPTIONAL, categoriesForContestant, scoresContestantIn, sect
 import { judgeProgress, missingScores } from "@/lib/assignments";
 import { loadCategories, loadJudge, loadRoster, loadSections, narrowToJudge } from "@/lib/sheet-store";
 import { parkedPrefix, queuePrefix, sectionKey } from "@/lib/sheet-sync";
+import { ensureTransferKey } from "@/lib/transfer-store";
 import ContestantPhoto from "@/components/ContestantPhoto";
 import SubmitScores, { SubmittedTime } from "@/components/judge/SubmitScores";
+import TransferExport from "@/components/judge/TransferExport";
+import TransferKeyStore from "@/components/judge/TransferKeyStore";
 import UnsyncedBanner from "@/components/judge/UnsyncedBanner";
 import { Badge, EmptyState, Notice, Panel } from "@/components/ui";
 
@@ -133,11 +136,13 @@ export default async function JudgeHome({ params, searchParams }) {
   const { event: eventParam } = await searchParams;
   const { user, judge, pageant } = await requireJudge(id);
 
-  const [assigned, allEvents, { divisions, contestants: everyone }, sections] = await Promise.all([
+  const [assigned, allEvents, { divisions, contestants: everyone }, sections, transferKey] = await Promise.all([
     loadJudge(judge.id),
     loadCategories(id),
     loadRoster(id),
     loadSections(judge.id, id),
+    // Stored on the tablet now, so it can still sign a transfer later with no internet (ROADMAP item 10).
+    ensureTransferKey(judge.id),
   ]);
   // Only the categories and contestants this judge has been assigned.
   const { events, contestants } = narrowToJudge(assigned, allEvents, everyone);
@@ -201,6 +206,26 @@ export default async function JudgeHome({ params, searchParams }) {
       {STATUS_NOTICE[pageant.status] && <Notice tone="amber">{STATUS_NOTICE[pageant.status]}</Notice>}
 
       <SubmitPanel pageantId={id} pageant={pageant} judge={assigned} missing={missing} progress={progress} syncProps={syncProps} />
+
+      <TransferKeyStore userId={user.id} judgeId={judge.id} transferKey={transferKey} />
+      {/* Inline rather than only a link: this page may already be open when the internet goes down. */}
+      <details className="group rounded-xl border border-stone-200 bg-white shadow-sm">
+        <summary className="flex min-h-14 cursor-pointer list-none items-center [&::-webkit-details-marker]:hidden justify-between gap-3 px-5 py-3">
+          <span>
+            <span className="block font-semibold text-stone-900">No internet?</span>
+            <span className="block text-sm text-stone-600">Send your scores to the director with QR codes or a file.</span>
+          </span>
+          <span aria-hidden="true" className="text-stone-400 transition-transform group-open:rotate-90">
+            ›
+          </span>
+        </summary>
+        <div className="grid gap-3 border-t border-stone-100 px-5 py-4">
+          <TransferExport pageantId={id} judgeId={judge.id} judgeName={user.name} userId={user.id} transferKey={transferKey} />
+          <Link href={`/judge/${id}/transfer`} className="inline-flex min-h-11 items-center text-sm font-medium text-plum-700 hover:underline">
+            How sending without internet works
+          </Link>
+        </div>
+      </details>
 
       {events.length === 0 ? (
         <EmptyState title="No categories to judge yet">
