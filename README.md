@@ -3,7 +3,7 @@
 Pageant management and tabulation for directors, contestants and judges, built tablet-first so judges can score through a patchy venue connection.
 
 - **Directors** start a pageant from a template, then set up its divisions, bio questions, categories (each worth a share of the total), optional events, score ranges, required checklists and canned comments. They invite contestants and judges by link, register walk-ins themselves, move the pageant through its stages, and publish results.
-- **Contestants** accept an invite, upload a photo, choose a division they're eligible for (checked against their date of birth on the event date), enter any optional events, and answer the bio questions. After results are published they see their placement, scores and anonymized judge feedback.
+- **Parents and contestants** accept an invite. The account holder is a parent or guardian (who can register several children in one pageant) or an adult contestant. For each contestant they give a date of birth (the division is picked automatically when only one fits), a photo, optional events and bio answers, and agree to the pageant's waiver and photo consent. After results are published they see each contestant's placement, scores and anonymized judge feedback.
 - **Tabulators** (invited by link) watch the Scoring grid, Results, Print & export and the Change log. The only change they can make is importing a judge's signed scores from a tablet with no internet.
 - **Judges** sign in with an email account from an invite link, or with the pageant's event code and a 6-digit PIN at `/join` (no email needed). They score each contestant category by category on a tablet, tick the required checklist, and leave written feedback. They see the contestant's photo, number and bio while scoring, so they can confirm they have the right person on stage or in an interview. The score sheet keeps working when the connection drops.
 
@@ -25,7 +25,8 @@ The seed creates a demo pageant from the **Natural** template that is mid-judgin
 | ---------- | ---------------------- |
 | Director   | `director@example.com` |
 | Judge      | `judge1@example.com`, `judge2@example.com` |
-| Contestant | `ava@example.com`, `mia@example.com`, `zoe@example.com`, `lily@example.com`, `grace@example.com` |
+| Parent     | `parent@example.com` (holds Ava Martinez and Mia Chen) |
+| Contestant | `zoe@example.com`, `lily@example.com` (parent accounts: Ngozi Okafor and Chris Johnson hold Zoe and Lily), `grace@example.com` (adult, registers herself). `ava@` and `mia@` still exist but hold no contestants. |
 
 ## Pageant lifecycle
 
@@ -83,16 +84,19 @@ On the score sheet, judges pick from a **Quick add a comment** dropdown above ea
 
 ## Registration
 
-- **Self-registration.** Contestants open an invite link, create an account, and fill in their date of birth, division, bio answers, photo and any optional events offered in their division.
-- **Walk-ins.** On the **Register** tab, the director registers a contestant who has no account: name, division, optional date of birth, bio answers and optional events, then a photo if they have one. Walk-ins show as "Walk-in (no account)" wherever an email would be. The next contestant number is assigned automatically.
+- **Account holders.** Someone opens an invite link and creates an account; that starts an empty entry. The account holder says who's filling it in: the contestant's **parent or legal guardian**, or **the contestant, 18 or older** (refused for anyone younger, or with no date of birth). One account can add up to 10 contestants to a pageant (**Add another contestant**) and remove an entry while registration is open, unless it already has scores. `/compete/[id]` lists the account's entries; each has its own page and registration form.
+- **Automatic division placement.** Entering a date of birth picks the division that fits the contestant's age on the event date: the only one that fits, or the only age-limited one when an open division also fits. The holder or director can still choose another fitting division. The server places the contestant the same way when no division is sent.
+- **Waiver and photo consent.** The director can set a **Registration waiver** in the pageant settings. Registering asks the holder to agree to it, to agree to a photo being used for judging (required when there's a photo or the pageant requires one, and asked again by the photo uploader before any upload), and whether the photo may be shared publicly; they sign by typing their name. Contestants under 13 get a short note that the parent or guardian is consenting for them. Every answer is kept as an append-only `Consent` record with the exact wording and its hash, who signed, their relation and when. If the director changes the waiver, earlier agreements count as outdated: the settings page says how many, and the holder is asked again at their next save. The change log records that the waiver changed, never its text. See [src/lib/consent.js](src/lib/consent.js). The wording is a starting point, not legal advice: have a lawyer review it (COPPA may apply to children under 13).
+- **Walk-ins.** On the **Register** tab, the director registers a contestant who has no account: name, division, optional date of birth, bio answers and optional events, then a photo if they have one. Walk-ins show as "Walk-in (no account)" wherever an email would be. The next contestant number is assigned automatically. A walk-in under 18 (or with no date of birth) needs a **parent or guardian name**, and the director ticks which **paper forms** were collected (waiver, photo for judging, public photo yes/no); these are saved as paper consent records.
+- **Consent for directors.** A contestant's page shows the account holder (or guardian), the current state of each consent and its full history, including the exact wording agreed to, and lets the director record paper consent at any time. The Contestants & judges list flags **Consent needed**, **Waiver outdated** and **Photo not public**. **Print & export → Consent and waivers** prints every registered contestant's consents; only the director can open it, because it holds children's data.
 
 ## Contestant photos
 
-- Contestants upload a photo during registration, and can replace it until registration closes. Directors can upload, replace or remove a photo at any time, for example with a picture taken at check-in.
+- Account holders upload a photo for each contestant during registration, after agreeing to its use for judging, and can replace it until registration closes. Directors can upload, replace or remove a photo at any time, for example with a picture taken at check-in.
 - Each pageant has a **Require a photo** setting, on by default for new pageants. When it's on, registration can't be submitted without a photo.
 - Uploads are limited to JPEG, PNG or WebP up to 10 MB. The real format is detected from the file contents, not the file name.
 - Every upload is re-encoded to a JPEG of at most 800px. This **strips all metadata, including EXIF GPS location**, and fixes rotation.
-- Files are stored in `UPLOAD_DIR` (default `./uploads/photos`, git-ignored), never under `public/`. They're served only through `/api/photos/[contestantId]`, which returns 404 to anyone other than the pageant's director, its judges, or the contestant.
+- Files are stored in `UPLOAD_DIR` (default `./uploads/photos`, git-ignored), never under `public/`. They're served only through `/api/photos/[contestantId]`, which returns 404 to anyone other than the pageant's director, its judges, or the contestant's account holder.
 - A photo file is deleted when it's replaced or removed, or when its contestant or pageant is deleted.
 
 ## The judge's score sheet
@@ -158,7 +162,7 @@ See [src/lib/scoring.js](src/lib/scoring.js), [src/lib/tabulation.js](src/lib/ta
 prisma/schema.prisma        data model
 prisma/seed.mjs             demo data (refuses to run in production)
 src/lib/auth.js             password hashing, DB-backed sessions
-src/lib/access.js           requireDirector / requireJudge / requireContestant
+src/lib/access.js           requireDirector / requireJudge / requireHolder / requireHeldContestant / requireStaff
 src/lib/scoring.js          pure scoring and ranking logic (unit tested)
 src/lib/tabulation.js       tie-breaks and awards (unit tested)
 src/lib/output.js           CSV export and emcee card order (unit tested)
@@ -171,12 +175,16 @@ src/lib/sheet.js            score sheet rules shared by tablet and server (unit 
 src/lib/sheet-sync.js       the tablet's offline queue (unit tested)
 src/lib/sheet-store.js      loading and saving score sheets (server only)
 src/lib/photo-processing.js image validation and re-encoding (unit tested)
+src/lib/consent.js          waiver and photo consent records, guardian rules (unit tested)
+src/lib/consent-display.js  consent badges, paper-form answers and labels (unit tested)
+src/lib/holder.js           account holder registration helpers (unit tested)
+src/lib/registration-fields.js  reading and checking registration forms (server only)
 src/app/api/photos/         authorized photo delivery
 src/app/api/judge/          score sheet sync route
 src/app/actions/            server actions; every mutation re-checks role, status and ownership
 src/app/manage/[id]/        director workspace
 src/app/judge/[id]/         judge workspace
-src/app/compete/[id]/       contestant workspace
+src/app/compete/[id]/       account holder workspace: entries, then /[cid] and /[cid]/register
 src/app/invite/[token]/     invite acceptance
 tests/                      node:test unit tests (npm test)
 ```

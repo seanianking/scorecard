@@ -2,10 +2,11 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireDirector } from "@/lib/access";
 import { eligibilityDate, formatAgeRange, formatDate } from "@/lib/age";
+import { consentText, WAIVER } from "@/lib/consent";
 import { photoUrl } from "@/lib/photos";
 import { OPTIONAL } from "@/lib/sheet";
 import { loadCategories, loadRoster } from "@/lib/sheet-store";
-import { registerWalkIn } from "@/app/actions/registration";
+import { registerWalkIn } from "@/app/actions/walkin";
 import { removeContestantInPlace } from "@/app/actions/people";
 import ContestantPhoto from "@/components/ContestantPhoto";
 import RegisterWalkIn from "@/components/manage/RegisterWalkIn";
@@ -78,6 +79,8 @@ export default async function RegisterPage({ params }) {
               questions={questions.map(({ id, prompt, type, required }) => ({ id, prompt, type, required, answer: "" }))}
               optionalEvents={optionalEvents}
               asOf={asOf.toISOString()}
+              today={new Date().toISOString()}
+              waiverText={consentText(WAIVER, pageant)}
               registered={Object.fromEntries(
                 contestants.map((c) => [
                   c.id,

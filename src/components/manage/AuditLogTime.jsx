@@ -7,6 +7,8 @@ const FORMATS = {
   datetime: { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" },
   // "December 16, 2026 at 3:04 PM"
   long: { dateStyle: "long", timeStyle: "short" },
+  // "Dec 16, 2026"
+  date: { year: "numeric", month: "short", day: "numeric" },
   // "3:04:05 PM"
   time: { hour: "numeric", minute: "2-digit", second: "2-digit" },
 };

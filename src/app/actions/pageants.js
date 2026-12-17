@@ -15,12 +15,22 @@ import { setupChecks } from "@/lib/setup-checks";
 import { loadCategories, loadJudgeStatuses } from "@/lib/sheet-store";
 import { isTemplateKey, templatePlan } from "@/lib/templates";
 import { checkbox, optionalText, parseForm, text } from "@/lib/validation";
+import { MAX_WAIVER_LENGTH, WAIVER, normalizeText } from "@/lib/consent";
+import { countAgreedToOtherWording, describeWaiver } from "@/lib/consent-display";
 
 const pageantSchema = z.object({
   name: text("Pageant name", 120),
   description: optionalText(2000),
   location: optionalText(200),
   requirePhoto: checkbox,
+  // Optional registration waiver (ROADMAP item 12). Line endings and outer spaces are normalized so
+  // the same wording always has the same hash.
+  waiverText: z
+    .string()
+    .optional()
+    .default("")
+    .transform(normalizeText)
+    .refine((v) => v.length <= MAX_WAIVER_LENGTH, `The waiver must be at most ${MAX_WAIVER_LENGTH.toLocaleString("en-US")} characters`),
   eventDate: z
     .string()
     .optional()
@@ -88,12 +98,38 @@ export async function createPageant(_prev, formData) {
 }
 
 export async function updatePageant(pageantId, _prev, formData) {
-  await requireDirector(pageantId);
+  const { user } = await requireDirector(pageantId);
   const { data, error } = parseForm(pageantSchema, formData);
   if (error) return { error };
 
-  await db.pageant.update({ where: { id: pageantId }, data });
+  const askedAgain = await db.$transaction(async (tx) => {
+    const current = await tx.pageant.findUnique({ where: { id: pageantId }, select: { waiverText: true } });
+    await tx.pageant.update({ where: { id: pageantId }, data });
+    const before = normalizeText(current?.waiverText);
+    if (before === data.waiverText) return 0;
+    // The change log keeps sizes, not the wording itself; each agreement keeps its own copy.
+    await audit(tx, pageantId, user, {
+      action: "WAIVER_CHANGED",
+      subject: "Registration waiver",
+      before: describeWaiver(before),
+      after: describeWaiver(data.waiverText, { changed: Boolean(before) }),
+    });
+    const agreements = await tx.consent.findMany({
+      where: { kind: WAIVER, contestant: { pageantId } },
+      select: { id: true, contestantId: true, kind: true, granted: true, textHash: true, createdAt: true },
+    });
+    return countAgreedToOtherWording(agreements, data.waiverText);
+  });
+
   revalidatePath(`/manage/${pageantId}`, "layout");
+  revalidatePath(`/compete/${pageantId}`, "layout");
+  if (askedAgain > 0) {
+    const who = askedAgain === 1 ? "1 contestant" : `${askedAgain} contestants`;
+    return {
+      ok: true,
+      message: `Details saved. ${who} agreed to the earlier wording; they'll be asked to agree again the next time their registration is edited.`,
+    };
+  }
   return { ok: true, message: "Details saved." };
 }
 

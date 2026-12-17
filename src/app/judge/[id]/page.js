@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireJudge } from "@/lib/access";
 import { formatAgeRange } from "@/lib/age";
 import { photoUrl } from "@/lib/photos";
+import { photoDeclinedIds } from "@/lib/photo-consent";
 import { COMPULSORY, OPTIONAL, categoriesForContestant, scoresContestantIn, sectionFraction, sectionStatus } from "@/lib/sheet";
 import { judgeProgress, missingScores } from "@/lib/assignments";
 import { loadCategories, loadJudge, loadRoster, loadSections, narrowToJudge } from "@/lib/sheet-store";
@@ -147,6 +148,7 @@ export default async function JudgeHome({ params, searchParams }) {
   // Only the categories and contestants this judge has been assigned.
   const { events, contestants } = narrowToJudge(assigned, allEvents, everyone);
   const missing = missingScores(assigned, events, contestants, sections);
+  const noPhoto = await photoDeclinedIds(contestants.map((c) => c.id));
   const progress = judgeProgress(assigned, events, contestants, sections);
   const prefix = queuePrefix(user.id, judge.id);
   // What's on this judge's sheet, so changes left on the tablet for anything else are set aside
@@ -303,7 +305,7 @@ export default async function JudgeHome({ params, searchParams }) {
               const body = (
                 <>
                   <span className="w-10 flex-none text-right font-display text-xl text-stone-400">{c.contestantNumber ?? "—"}</span>
-                  <ContestantPhoto url={photoUrl(c)} name={c.displayName} size="md" />
+                  <ContestantPhoto url={noPhoto.has(c.id) ? null : photoUrl(c)} name={c.displayName} size="md" />
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium text-stone-900">{c.displayName || "Unnamed contestant"}</span>
                     {entered.length > 0 && (

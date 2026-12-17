@@ -55,3 +55,22 @@ export function fitsAgeGroup(group, age) {
   if (age == null) return false;
   return (group.minAge == null || age >= group.minAge) && (group.maxAge == null || age <= group.maxAge);
 }
+
+/**
+ * Automatic division placement (ROADMAP item 12). Given the divisions and the contestant's age on the
+ * eligibility date, returns { fits: divisions the age fits, suggested: id or null }. `suggested` is the
+ * only fitting division, or else the only fitting one with age limits (an open division with no limits
+ * fits everyone, so a single age-limited match is the natural placement). With no age, every division
+ * without limits fits and nothing is suggested unless there's exactly one division in total.
+ */
+export function placeInDivision(divisions, age) {
+  const list = divisions ?? [];
+  if (age == null) {
+    const open = list.filter((d) => !hasAgeLimits(d));
+    return { fits: open, suggested: list.length === 1 && open.length === 1 ? open[0].id : null };
+  }
+  const fits = list.filter((d) => fitsAgeGroup(d, age));
+  if (fits.length === 1) return { fits, suggested: fits[0].id };
+  const limited = fits.filter((d) => hasAgeLimits(d));
+  return { fits, suggested: limited.length === 1 ? limited[0].id : null };
+}

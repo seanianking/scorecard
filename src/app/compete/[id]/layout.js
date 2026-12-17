@@ -1,9 +1,9 @@
-import { requireContestant } from "@/lib/access";
+import { requireHolder } from "@/lib/access";
 import { formatDate } from "@/lib/age";
 
 export default async function CompeteLayout({ children, params }) {
   const { id } = await params;
-  const { pageant } = await requireContestant(id);
+  const { pageant } = await requireHolder(id);
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-8">

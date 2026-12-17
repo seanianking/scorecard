@@ -46,7 +46,8 @@ These apply to every item below.
 
 - [~] **8. Comment sheets sent to contestants.** After the event, parents get the judges' feedback through a portal or email, with judges shown as Judge A, B, C.
   - Built here: once the director publishes results, each contestant sees their scores and the judges' comments in the app, with judges shown as Judge 1, 2, 3.
-  - Not yet: email, and accounts for parents.
+  - Built here too: parents and guardians are the account holders and can hold several contestants in one pageant; each contestant's page shows only that contestant's results.
+  - Not yet: email.
 - [x] **9. Judge lock mode.** Keeps the tablet on the judging screen until a PIN is entered, alongside iPad Guided Access, so a stray swipe can't lose work.
   - Built here: a judge can lock their tablet with a PIN they choose (only a salted hash is kept on the tablet). While locked, links and back-swipes that would leave judging are blocked, the app header is hidden, and closing or reloading asks first; scoring and syncing carry on. The director's tablet unlock code (Contestants & judges tab) unlocks any judge tablet, even offline. For a true lock, use iPad Guided Access as well.
 - [x] **10. Score transfer with no internet at all.** The judge tablet shows its scores as QR codes for the tabulator to scan, or exports a file to send by AirDrop. Tally Genie's offline app only runs on Android.
@@ -58,7 +59,8 @@ These apply to every item below.
   - photo upload
   - waivers and photo consent
   - Built here: contestants register through an invite link with their date of birth (only divisions they're old enough for are offered), a photo, bio answers and optional events. Directors can also register walk-in contestants.
-  - Not yet: payments, merchandise, parent accounts, automatic division placement, waivers and consent.
+  - Built here too: the parent or guardian as the account holder (an adult contestant may hold their own entry), automatic division placement from the date of birth, and a director-set waiver plus photo consent (for judging, and separately for public sharing), recorded as append-only consent records with the exact wording, online or on paper for walk-ins, and a director-only consent printout.
+  - Not yet: payments and merchandise.
 - [ ] **13. Results screen for a projector.** Shows winners to the audience as they're announced.
 - [ ] **14. Demo event.** Anyone can try the app without signing up, like Tally Genie's "DEMO" event ID. (`npm run db:seed` creates a demo pageant for local development from the Natural template, with walk-ins, optional event entries and judging under way, but there's no public demo.)
 

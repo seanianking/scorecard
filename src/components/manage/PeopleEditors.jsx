@@ -64,8 +64,8 @@ export function RemoveButton({ action, confirm, label = "Remove" }) {
 }
 
 /**
- * Director's edit form for a contestant: number, division and the optional events they entered.
- * `divisions` are { id, name, minAge, maxAge }; `optionalEvents` are { id, name, description,
+ * Director's edit form for a contestant: number, division, the optional events they entered and, for
+ * a walk-in (`contestant.walkIn`), the parent or guardian named on their paper form. `divisions` are { id, name, minAge, maxAge }; `optionalEvents` are { id, name, description,
  * allAgeGroups, ageGroupIds }. Events not offered in the chosen division aren't submitted.
  */
 export function ContestantAdminForm({ action, contestant, divisions, optionalEvents = [], enteredEventIds = [] }) {
@@ -92,6 +92,12 @@ export function ContestantAdminForm({ action, contestant, divisions, optionalEve
           </Select>
         </Field>
       </div>
+      {contestant.walkIn && (
+        <Field label="Parent or guardian name" hint="From their paper registration form. Leave blank for an adult contestant.">
+          <input type="hidden" name="editGuardian" value="1" />
+          <Input name="guardianName" maxLength={100} autoComplete="off" defaultValue={contestant.guardianName ?? ""} />
+        </Field>
+      )}
       {optionalEvents.length > 0 && (
         <fieldset className="grid gap-1">
           <input type="hidden" name="editEvents" value="1" />

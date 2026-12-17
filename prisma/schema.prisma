@@ -69,6 +69,9 @@ model Pageant {
   // Director's code that unlocks any judge tablet left in lock mode (ROADMAP item 9). Only a hash of
   // it is sent to tablets; it gives no other access.
   tabletUnlockCode   String?
+  // Waiver the account holder agrees to when registering a contestant (ROADMAP item 12); "" = none.
+  // Each agreement keeps a copy of the text it was given for (Consent.text).
+  waiverText         String    @default("")
   directorId         String
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
@@ -242,7 +245,14 @@ model Invite {
 model Contestant {
   id               String    @id @default(cuid())
   pageantId        String
-  userId           String? // null for contestants the director registered (walk-ins)
+  // The account holder (ROADMAP items 8 and 12): the parent or guardian, or an adult contestant
+  // themselves. One account can hold several contestants in a pageant (siblings). Null for walk-ins
+  // the director registered.
+  userId           String?
+  // SELF | PARENT_GUARDIAN; null until the registration form is submitted (and on older entries).
+  holderRelation   String?
+  // Parent or guardian named on paper for a walk-in (no account).
+  guardianName     String    @default("")
   ageGroupId       String?
   displayName      String    @default("")
   dateOfBirth      DateTime?
@@ -260,9 +270,10 @@ model Contestant {
   feedback       Feedback[]
   events         ContestantEvent[]
   checklistTicks ChecklistTick[]
+  consents       Consent[]
 
-  @@unique([pageantId, userId]) // NULLs are distinct, so any number of walk-ins is fine
   @@unique([pageantId, contestantNumber])
+  @@index([pageantId, userId])
   @@index([ageGroupId])
 }
 
@@ -464,4 +475,27 @@ model PinAttempt {
 
   @@index([pageantId, createdAt])
   @@index([judgeId, createdAt])
+}
+
+// A consent given (or declined) for a contestant (ROADMAP item 12). Append-only: the newest row of a
+// kind is the current answer, and older rows stay as the record. Kinds: WAIVER (the pageant's
+// waiverText), PHOTO_JUDGING (photo used by judges and staff to recognize the contestant),
+// PHOTO_PUBLICITY (photo may be shared publicly, e.g. results posts). See src/lib/consent.js.
+model Consent {
+  id             String   @id @default(cuid())
+  contestantId   String
+  kind           String
+  granted        Boolean
+  text           String // the exact wording shown when this answer was given
+  textHash       String // sha256 hex of `text`, to spot answers given to an older wording
+  signedName     String // name typed as a signature (or the guardian's name on a paper form)
+  relation       String // SELF | PARENT_GUARDIAN
+  method         String   @default("ONLINE") // ONLINE | PAPER (recorded by the director)
+  recordedById   String? // user who submitted it
+  recordedByName String   @default("")
+  createdAt      DateTime @default(now())
+
+  contestant Contestant @relation(fields: [contestantId], references: [id], onDelete: Cascade)
+
+  @@index([contestantId, kind, createdAt])
 }

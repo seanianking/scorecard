@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { needsGuardian, signingAge } from "@/lib/consent";
 import { generateToken, requireAccountUser } from "@/lib/auth";
 import { deletePhoto } from "@/lib/photos";
 import { requireDirector } from "@/lib/access";
@@ -65,9 +66,12 @@ export async function acceptInvite(token, _prev, _formData) {
   if (pageant.directorId === user.id) return { error: "You're the director of this pageant." };
 
   const key = { pageantId_userId: { pageantId: pageant.id, userId: user.id } };
+  // An account can hold several contestants in a pageant (a parent with siblings), so contestants
+  // are looked up by account rather than by a unique key.
+  const holds = { pageantId: pageant.id, userId: user.id };
   const [existingJudge, existingContestant, existingTabulator] = await Promise.all([
     db.judge.findUnique({ where: key }),
-    db.contestant.findUnique({ where: key }),
+    db.contestant.findFirst({ where: holds }),
     db.tabulator.findUnique({ where: key }),
   ]);
 
@@ -104,7 +108,7 @@ export async function acceptInvite(token, _prev, _formData) {
       // for different roles accepted at the same moment can't both succeed.
       const [j, c, t] = await Promise.all([
         tx.judge.findUnique({ where: key, select: { id: true } }),
-        tx.contestant.findUnique({ where: key, select: { id: true } }),
+        tx.contestant.findFirst({ where: holds, select: { id: true } }),
         tx.tabulator.findUnique({ where: key, select: { id: true } }),
       ]);
       if (j || c || t) throw new RoleConflict();
@@ -118,7 +122,9 @@ export async function acceptInvite(token, _prev, _formData) {
       } else if (invite.role === "JUDGE") {
         await tx.judge.create({ data: { pageantId: pageant.id, userId: user.id } });
       } else {
-        await tx.contestant.create({ data: { pageantId: pageant.id, userId: user.id, displayName: user.name } });
+        // A first, empty entry; the holder fills it in (and can add siblings) on the compete pages.
+        const entry = await tx.contestant.create({ data: { pageantId: pageant.id, userId: user.id, displayName: "" } });
+        return entry.id;
       }
       return true;
     });
@@ -132,7 +138,7 @@ export async function acceptInvite(token, _prev, _formData) {
   revalidatePath("/dashboard");
   refresh(pageant.id);
   if (invite.role === "TABULATOR") redirect(`/manage/${pageant.id}/scoring`);
-  redirect(invite.role === "JUDGE" ? `/judge/${pageant.id}` : `/compete/${pageant.id}/register`);
+  redirect(invite.role === "JUDGE" ? `/judge/${pageant.id}` : `/compete/${pageant.id}/${claimed}/register`);
 }
 
 // ---------- Managing people (director) ----------
@@ -184,10 +190,14 @@ async function readOptionalEvents(pageantId, ageGroup, formData) {
   return { eventIds: ids };
 }
 
+/**
+ * Fields: contestantNumber, ageGroupId, eventId (repeated, with editEvents=1) and guardianName (with
+ * editGuardian=1, walk-ins only). Once results are locked only the guardian name can still change,
+ * since it doesn't affect scoring.
+ */
 export async function updateContestant(pageantId, contestantId, _prev, formData) {
   const { user, pageant } = await requireDirector(pageantId);
   const locked = resultsLocked(pageant);
-  if (locked) return locked;
   const { data, error } = parseForm(contestantSchema, formData);
   if (error) return { error };
 
@@ -195,13 +205,39 @@ export async function updateContestant(pageantId, contestantId, _prev, formData)
     where: { id: contestantId, pageantId },
     select: {
       id: true,
+      userId: true,
       displayName: true,
       contestantNumber: true,
+      ageGroupId: true,
+      guardianName: true,
+      dateOfBirth: true,
       ageGroup: { select: { name: true } },
-      events: { select: { event: { select: { name: true } } } },
+      events: { select: { eventId: true, event: { select: { name: true } } } },
     },
   });
   if (!contestant) return { error: "That contestant no longer exists." };
+
+  // Guardian name for a walk-in registered from a paper form (an account holder's own name is theirs).
+  const editsGuardian = formData.get("editGuardian") === "1" && !contestant.userId;
+  const guardianName = editsGuardian ? String(formData.get("guardianName") ?? "").trim().replace(/\s+/g, " ") : contestant.guardianName;
+  if (guardianName.length > 100) return { error: "Parent or guardian name must be at most 100 characters." };
+  if (editsGuardian && !guardianName && needsGuardian(signingAge(contestant.dateOfBirth))) {
+    return { error: "This contestant is under 18 (or has no date of birth), so they need a parent or guardian name." };
+  }
+
+  if (locked) {
+    const sameEvents =
+      formData.get("editEvents") !== "1" ||
+      [...new Set(formData.getAll("eventId"))].sort().join() === contestant.events.map((e) => e.eventId).sort().join();
+    const scoringUnchanged =
+      (data.ageGroupId || null) === contestant.ageGroupId && data.contestantNumber === contestant.contestantNumber && sameEvents;
+    if (!scoringUnchanged) return locked;
+    if (guardianName !== contestant.guardianName) {
+      await db.contestant.update({ where: { id: contestant.id }, data: { guardianName } });
+      refreshAll(pageantId);
+    }
+    return { ok: true, message: "Saved." };
+  }
 
   let ageGroup = null;
   if (data.ageGroupId) {
@@ -228,7 +264,7 @@ export async function updateContestant(pageantId, contestantId, _prev, formData)
     await db.$transaction(async (tx) => {
       await tx.contestant.update({
         where: { id: contestant.id },
-        data: { ageGroupId: ageGroup?.id ?? null, contestantNumber: data.contestantNumber },
+        data: { ageGroupId: ageGroup?.id ?? null, contestantNumber: data.contestantNumber, guardianName },
       });
       if (editsEvents) {
         await tx.contestantEvent.deleteMany({ where: { contestantId: contestant.id } });

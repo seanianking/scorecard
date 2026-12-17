@@ -115,6 +115,16 @@ export default async function OutputPage({ params }) {
         )}
       </Panel>
 
+      {/* Children's personal data: only the director sees this link (the page itself is director-only too). */}
+      {isDirector && (
+        <Panel
+          title="Consent and waivers"
+          description="The waiver wording, then every registered contestant with their account holder or guardian and their waiver and photo consent. Only you can open this, not tabulators."
+        >
+          <ButtonLink href={`${base}/print/consents`}>Open consent list</ButtonLink>
+        </Panel>
+      )}
+
       <Panel title="CSV export" description="Spreadsheet files you can open in Excel, Numbers or Google Sheets.">
         <div className="grid gap-4">
           <div className="flex flex-wrap gap-2">

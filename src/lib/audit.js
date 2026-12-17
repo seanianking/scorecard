@@ -32,6 +32,8 @@ export const AUDIT = {
   TABULATOR_REMOVED: "Tabulator removed",
   SCORES_IMPORTED: "Scores imported from a tablet",
   TABLET_UNLOCK_CODE_CHANGED: "Tablet unlock code changed",
+  CONSENT_RECORDED: "Consent recorded",
+  WAIVER_CHANGED: "Waiver changed",
 };
 
 /**

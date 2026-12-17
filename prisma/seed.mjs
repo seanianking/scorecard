@@ -9,6 +9,7 @@ import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { templatePlan } from "../src/lib/templates.js";
 import { DEFAULT_SCALE, isValidScore, scaleOf } from "../src/lib/scales.js";
+import { consentRows, PAPER, PARENT_GUARDIAN, PHOTO_JUDGING, PHOTO_PUBLICITY, SELF, WAIVER } from "../src/lib/consent.js";
 
 if (process.env.NODE_ENV === "production") {
   console.error("Refusing to seed demo data in production.");
@@ -34,16 +35,45 @@ const DIVISION_AGES = {
   Miss: { minAge: 19, maxAge: null },
 };
 
-// [email or null for a walk-in, name, date of birth, division, optional events entered, bio]
+// [account holder's email, or null for a walk-in; name, date of birth, division, optional events
+//  entered, bio]. The parent account holds two contestants (ROADMAP items 8 and 12).
+const PARENT = { email: "parent@example.com", name: "Morgan Martinez" };
 const PEOPLE = [
-  ["ava@example.com", "Ava Martinez", "2014-03-02", "Jr. Teen Miss", ["Talent"], "Ava loves piano and volunteers at her local library."],
-  ["mia@example.com", "Mia Chen", "2013-09-18", "Jr. Teen Miss", [], "Mia is a competitive swimmer who wants to be a marine biologist."],
+  [PARENT.email, "Ava Martinez", "2014-03-02", "Jr. Teen Miss", ["Talent"], "Ava loves piano and volunteers at her local library."],
+  [PARENT.email, "Mia Chen", "2013-09-18", "Jr. Teen Miss", [], "Mia is a competitive swimmer who wants to be a marine biologist."],
   ["zoe@example.com", "Zoe Okafor", "2010-01-25", "Teen Miss", ["Talent", "Fun Fashion"], "Zoe sings in her school choir and runs a food drive every winter."],
   ["lily@example.com", "Lily Johnson", "2009-07-11", "Teen Miss", [], "Lily twirls baton and coaches younger girls at her studio."],
   ["grace@example.com", "Grace Patel", "2004-05-30", "Miss", ["Talent"], "Grace is a nursing student who promotes literacy in her community."],
   [null, "Sophie Nguyen", "2020-06-01", "Mini Miss", ["Liberty Girl"], "Sophie loves dancing and her puppy, Biscuit."],
   [null, "Harper Brooks", "2018-02-10", "Little Miss", [], ""],
 ];
+// Parents who hold their child's entry on an account with the child's old email. The account is named
+// after the parent, who signs the consents.
+const HOLDER_NAMES = { "zoe@example.com": "Ngozi Okafor", "lily@example.com": "Chris Johnson" };
+// Accounts kept from earlier versions of this seed, when every contestant had their own. They no
+// longer hold contestants but can still sign in.
+const FORMER_CONTESTANT_ACCOUNTS = [
+  ["ava@example.com", "Ava Martinez"],
+  ["mia@example.com", "Mia Chen"],
+];
+// Consent details by contestant: who holds the entry, who signed and whether the photo may be shared
+// publicly. Walk-ins have a guardian named on paper; only Sophie's paper form has been entered.
+const CONSENT = {
+  "Ava Martinez": { relation: PARENT_GUARDIAN, signedName: PARENT.name, publicity: true },
+  "Mia Chen": { relation: PARENT_GUARDIAN, signedName: PARENT.name, publicity: false },
+  "Zoe Okafor": { relation: PARENT_GUARDIAN, signedName: "Ngozi Okafor", publicity: true },
+  "Lily Johnson": { relation: PARENT_GUARDIAN, signedName: "Chris Johnson", publicity: false },
+  "Grace Patel": { relation: SELF, signedName: "Grace Patel", publicity: true },
+  "Sophie Nguyen": { guardianName: "Linh Nguyen", paper: true, publicity: false },
+  "Harper Brooks": { guardianName: "Jamie Brooks" },
+};
+const WAIVER_TEXT = `Demo waiver (sample wording only, not legal advice).
+
+I am the contestant's parent or legal guardian, or the contestant is 18 or older and is signing for themselves.
+
+I understand that taking part in the pageant involves walking on stage, changing outfits and moving around a busy venue. I accept those everyday risks and release the pageant, its director, staff, judges and venue from claims for injury, loss or damage, except where caused by their negligence.
+
+I agree to follow the director's and venue's rules and to keep the contestant supervised whenever they are not on stage.`;
 
 // Demo-only PIN sign-in details (the seed refuses to run in production).
 const DEMO_EVENT_CODE = "SUNST7";
@@ -72,6 +102,7 @@ async function createPageantFromTemplate(directorId) {
       eventDate: EVENT_DATE,
       status: "JUDGING",
       requirePhoto: false,
+      waiverText: WAIVER_TEXT,
       template: "NATURAL",
       defaultScaleMin: plan.defaultScale.min,
       defaultScaleMax: plan.defaultScale.max,
@@ -121,9 +152,13 @@ async function main() {
     user("judge2@example.com", "Riley Reviewer", passwordHash),
   ]);
   const tabulatorUser = await user("tabulator@example.com", "Taylor Tabulator", passwordHash);
+  const parentUser = await user(PARENT.email, PARENT.name, passwordHash);
+  await Promise.all(FORMER_CONTESTANT_ACCOUNTS.map(([email, name]) => user(email, name, passwordHash)));
   const contestantUsers = await Promise.all(
-    PEOPLE.map(([email, name]) => (email ? user(email, name, passwordHash) : null)),
+    PEOPLE.map(([email, name]) => (email === PARENT.email ? parentUser : email ? user(email, HOLDER_NAMES[email] ?? name, passwordHash) : null)),
   );
+  // Databases seeded before parents held entries have these accounts under the child's name.
+  for (const [email, name] of Object.entries(HOLDER_NAMES)) await db.user.update({ where: { email }, data: { name } });
 
   // Replace this director's demo pageant (scores, invites and so on cascade with it).
   await db.pageant.deleteMany({
@@ -148,6 +183,8 @@ async function main() {
         data: {
           pageantId: pageant.id,
           userId: contestantUsers[i]?.id ?? null, // null = walk-in registered by the director
+          holderRelation: contestantUsers[i] ? CONSENT[name].relation : null,
+          guardianName: CONSENT[name].guardianName ?? "",
           displayName: name,
           dateOfBirth: new Date(`${dob}T00:00:00Z`),
           ageGroupId: divisionId[division],
@@ -165,6 +202,25 @@ async function main() {
         include: { events: true },
       }),
     );
+  }
+
+  // Consents: online for every held contestant; on paper, entered by the director, for one walk-in.
+  let consentCount = 0;
+  for (const [i, c] of contestants.entries()) {
+    const info = CONSENT[c.displayName];
+    const holder = contestantUsers[i];
+    if (!holder && !info.paper) continue;
+    const rows = consentRows({
+      answers: { [WAIVER]: true, [PHOTO_JUDGING]: true, [PHOTO_PUBLICITY]: info.publicity },
+      pageant,
+      existing: [],
+      signedName: holder ? info.signedName : info.guardianName,
+      relation: holder ? info.relation : PARENT_GUARDIAN,
+      ...(holder ? {} : { method: PAPER }),
+      recordedBy: holder ?? director,
+    });
+    await db.consent.createMany({ data: rows.map((r) => ({ ...r, contestantId: c.id })) });
+    consentCount += rows.length;
   }
 
   const judges = await Promise.all(
@@ -245,11 +301,13 @@ async function main() {
 
   const walkIns = PEOPLE.filter(([email]) => !email).map(([, name]) => name);
   console.log(`Seeded "${pageant.name}" from the Natural template (status: Judging).`);
-  console.log(`  ${pageant.ageGroups.length} divisions, ${events.length} categories and optional events, ${contestants.length} contestants (walk-ins: ${walkIns.join(", ")}), ${judges.length} judges, ${sections.length} score sheet sections.`);
+  console.log(`  ${pageant.ageGroups.length} divisions, ${events.length} categories and optional events, ${contestants.length} contestants (walk-ins: ${walkIns.join(", ")}), ${judges.length} judges, ${sections.length} score sheet sections, ${consentCount} consent records.`);
   console.log(`Every demo account's password is "${PASSWORD}":`);
   console.log(`  Director:    ${director.email}`);
   console.log(`  Judges:      ${judgeUsers.map((u) => u.email).join(", ")}`);
-  console.log(`  Contestants: ${contestantUsers.filter(Boolean).map((u) => u.email).join(", ")}`);
+  console.log(`  Parent:      ${parentUser.email} (holds Ava Martinez and Mia Chen)`);
+  console.log(`  Contestants: ${[...new Set(contestantUsers.filter((u) => u && u.id !== parentUser.id).map((u) => u.email))].join(", ")}`);
+  console.log(`  No entries:  ${FORMER_CONTESTANT_ACCOUNTS.map(([email]) => email).join(", ")}`);
   console.log(`  Tabulator:   ${tabulatorUser.email}`);
   console.log(`PIN judge Pat Panelist: go to /join, event code ${DEMO_EVENT_CODE}, PIN ${DEMO_PIN}`);
 }

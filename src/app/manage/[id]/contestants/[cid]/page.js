@@ -10,9 +10,14 @@ import { categoriesForContestant, OPTIONAL } from "@/lib/sheet";
 import { removeContestantPhoto, uploadContestantPhoto } from "@/app/actions/photos";
 import PhotoUploader from "@/components/PhotoUploader";
 import { removeContestant, updateContestant } from "@/app/actions/people";
+import { recordPaperConsent } from "@/app/actions/consent";
 import { ContestantAdminForm, RemoveButton } from "@/components/manage/PeopleEditors";
+import PaperConsentForm from "@/components/manage/PaperConsentForm";
+import LocalTime from "@/components/manage/AuditLogTime";
+import { ADULT_AGE, CONSENT_KINDS, KIND_LABELS, PHOTO_JUDGING, PHOTO_PUBLICITY, RELATION_LABELS, WAIVER, consentHash, consentStatus, consentText, signingAge } from "@/lib/consent";
+import { METHOD_LABELS, STATE_LABELS, STATE_TONES } from "@/lib/consent-display";
 import { ContestantAwards, DROP_HIGH_LOW_NOTE, TieMarks, awardsFor, droppedNote } from "@/components/results/awards";
-import { Badge, Panel } from "@/components/ui";
+import { Badge, Notice, Panel } from "@/components/ui";
 
 export const metadata = { title: "Contestant" };
 
@@ -25,7 +30,8 @@ export default async function ContestantDetail({ params }) {
   const contestant = await db.contestant.findFirst({
     where: { id: cid, pageantId: id },
     include: {
-      user: { select: { email: true } },
+      user: { select: { name: true, email: true } },
+      consents: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
       ageGroup: true,
       answers: true,
       events: { select: { eventId: true } },
@@ -47,7 +53,8 @@ export default async function ContestantDetail({ params }) {
     loadResults(id),
   ]);
 
-  const name = contestant.displayName || contestant.user?.email || "Unnamed contestant";
+  // An account holder may be a parent, so their email isn't the contestant's name.
+  const name = contestant.displayName || "Unnamed contestant";
   const enteredEventIds = contestant.events.map((e) => e.eventId);
   const result = rows.find((r) => r.contestant.id === cid);
   const awardPlacements = result ? awardsFor(awards, cid) : [];
@@ -61,6 +68,21 @@ export default async function ContestantDetail({ params }) {
     .filter((e) => e.kind === OPTIONAL)
     .map(({ id, name, description, allAgeGroups, ageGroupIds }) => ({ id, name, description, allAgeGroups, ageGroupIds }));
   const range = contestant.ageGroup ? formatAgeRange(contestant.ageGroup) : "";
+  const age = contestant.dateOfBirth ? ageOn(contestant.dateOfBirth, eligibilityDate(pageant)) : null;
+
+  // Consent (ROADMAP item 12): the current answer of each kind, and every record ever made.
+  const hasPhoto = Boolean(contestant.photoKey);
+  const consent = consentStatus(contestant.consents, pageant, { hasPhoto });
+  const currentHash = Object.fromEntries(CONSENT_KINDS.map((k) => [k, consentHash(consentText(k, pageant))]));
+  const kindsShown = [WAIVER, PHOTO_JUDGING, PHOTO_PUBLICITY];
+  const stateOf = { [WAIVER]: consent.waiver, [PHOTO_JUDGING]: consent.photoJudging, [PHOTO_PUBLICITY]: consent.photoPublicity };
+  const photoFlag =
+    (hasPhoto || pageant.requirePhoto) && consent.photoJudging !== "agreed"
+      ? hasPhoto
+        ? "This contestant has a photo, but no one has agreed to its use for judging. Record paper consent below, or remove the photo."
+        : "This pageant requires a photo, and no one has agreed yet to a photo being used for judging."
+      : null;
+  const signerDefault = contestant.userId ? contestant.user?.name ?? "" : contestant.guardianName;
 
   return (
     <div className="grid gap-6">
@@ -81,8 +103,25 @@ export default async function ContestantDetail({ params }) {
           </div>
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
             <div>
-              <dt className="text-stone-500">Email</dt>
-              <dd className="break-all">{contestant.user?.email ?? <span className="text-stone-500">Walk-in (no account)</span>}</dd>
+              <dt className="text-stone-500">{contestant.userId ? "Account holder" : "Registered by"}</dt>
+              <dd className="break-words">
+                {contestant.userId ? (
+                  <>
+                    {contestant.user?.name || "No name"}
+                    <span className="block break-all text-xs text-stone-500">{contestant.user?.email}</span>
+                    <span className="block text-xs text-stone-500">
+                      {contestant.holderRelation ? RELATION_LABELS[contestant.holderRelation] : "Relation not given yet"}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-stone-500">Walk-in (no account)</span>
+                    <span className="block text-xs text-stone-500">
+                      {contestant.guardianName ? `Parent or guardian: ${contestant.guardianName}` : "No parent or guardian named"}
+                    </span>
+                  </>
+                )}
+              </dd>
             </div>
             <div>
               <dt className="text-stone-500">Division</dt>
@@ -101,13 +140,18 @@ export default async function ContestantDetail({ params }) {
             </div>
             <div>
               <dt className="text-stone-500">Age on event day</dt>
-              <dd>{contestant.dateOfBirth ? ageOn(contestant.dateOfBirth, eligibilityDate(pageant)) : "—"}</dd>
+              <dd>{age ?? "—"}</dd>
             </div>
           </dl>
           <div className="mt-5 border-t border-stone-100 pt-5">
             <ContestantAdminForm
               action={updateContestant.bind(null, id, cid)}
-              contestant={{ contestantNumber: contestant.contestantNumber, ageGroupId: contestant.ageGroupId }}
+              contestant={{
+                contestantNumber: contestant.contestantNumber,
+                ageGroupId: contestant.ageGroupId,
+                walkIn: !contestant.userId,
+                guardianName: contestant.guardianName,
+              }}
               divisions={divisions.map(({ id, name, minAge, maxAge }) => ({ id, name, minAge, maxAge }))}
               optionalEvents={optionalEvents}
               enteredEventIds={enteredEventIds}
@@ -176,6 +220,89 @@ export default async function ContestantDetail({ params }) {
           </div>
         </Panel>
       </div>
+
+      <Panel
+        title="Consent"
+        description="Waiver and photo consent. Every answer is kept, with the exact wording it was given for."
+      >
+        <div className="grid gap-5">
+          {photoFlag && <Notice tone="amber">{photoFlag}</Notice>}
+          <ul className="grid gap-2 sm:grid-cols-3">
+            {kindsShown.map((kind) => {
+              const state = stateOf[kind];
+              const latest = consent.latest[kind];
+              return (
+                <li key={kind} className="rounded-lg border border-stone-200 p-3 text-sm">
+                  <p className="font-medium text-stone-800">{KIND_LABELS[kind]}</p>
+                  <p className="mt-1">
+                    <Badge tone={STATE_TONES[state]}>{STATE_LABELS[state]}</Badge>
+                  </p>
+                  {latest && state !== "none" && (
+                    <p className="mt-1 text-xs text-stone-500">
+                      {latest.signedName} · {METHOD_LABELS[latest.method] ?? latest.method} ·{" "}
+                      <LocalTime value={latest.createdAt} format="date" />
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {!consent.complete && contestant.registeredAt && (
+            <p className="text-sm text-amber-800">
+              Something registration needs is missing or out of date. Account holders are asked again when they edit
+              their registration; for a paper form, record it below.
+            </p>
+          )}
+
+          <section>
+            <h3 className="text-sm font-semibold text-stone-900">History</h3>
+            {contestant.consents.length ? (
+              <ul className="mt-2 divide-y divide-stone-100 rounded-lg border border-stone-200">
+                {contestant.consents.map((r) => {
+                  const earlier = r.textHash !== currentHash[r.kind];
+                  return (
+                    <li key={r.id} className="px-3 py-2 text-sm">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-stone-800">{KIND_LABELS[r.kind] ?? r.kind}</span>
+                        <Badge tone={r.granted ? "green" : "red"}>{r.granted ? "Agreed" : "Declined"}</Badge>
+                        {earlier && <Badge tone="amber">Earlier wording</Badge>}
+                        <span className="text-xs text-stone-500">
+                          <LocalTime value={r.createdAt} />
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-stone-600">
+                        Signed by {r.signedName} ({RELATION_LABELS[r.relation] ?? r.relation}) ·{" "}
+                        {METHOD_LABELS[r.method] ?? r.method}
+                        {r.recordedByName ? `, recorded by ${r.recordedByName}` : ""}
+                      </p>
+                      <details className="text-xs text-stone-500">
+                        <summary className="inline-flex min-h-11 cursor-pointer items-center">Wording agreed to</summary>
+                        <p className="whitespace-pre-wrap rounded bg-stone-50 p-2 text-stone-700">{r.text}</p>
+                      </details>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="mt-1 text-sm text-stone-500">No consent recorded yet.</p>
+            )}
+          </section>
+
+          <section className="border-t border-stone-100 pt-4">
+            <h3 className="text-sm font-semibold text-stone-900">Record a paper form</h3>
+            <p className="mb-3 mt-0.5 text-sm text-stone-500">
+              For consent given on a signed paper form, for example at check-in.
+            </p>
+            <PaperConsentForm
+              action={recordPaperConsent.bind(null, id, cid)}
+              adult={(signingAge(contestant.dateOfBirth) ?? -1) >= ADULT_AGE}
+              hasWaiver={Boolean(consentText(WAIVER, pageant))}
+              waiverHash={consentHash(consentText(WAIVER, pageant))}
+              defaultSigner={signerDefault}
+            />
+          </section>
+        </div>
+      </Panel>
 
       <Panel title="Bio">
         {questions.length ? (

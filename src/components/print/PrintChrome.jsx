@@ -48,9 +48,9 @@ export function resultsStamp(pageant) {
 
 /**
  * Heading printed at the top of each printout: what it is, the pageant, when it was printed and
- * whether the results are final.
+ * whether the results are final (`showStamp` off for printouts that aren't about results).
  */
-export function PrintHeader({ pageant, title, subtitle, printedAt = new Date() }) {
+export function PrintHeader({ pageant, title, subtitle, printedAt = new Date(), showStamp = true }) {
   const stamp = resultsStamp(pageant);
   return (
     <header className="mb-4 border-b border-stone-300 pb-3">
@@ -66,13 +66,15 @@ export function PrintHeader({ pageant, title, subtitle, printedAt = new Date() }
         {pageant.location ? ` · ${pageant.location}` : ""}
         {subtitle ? <> · {subtitle}</> : null}
       </p>
-      <p
-        className={`mt-1 inline-block rounded px-2 py-0.5 text-xs font-semibold ${
-          stamp.final ? "bg-emerald-50 text-emerald-800" : "border border-amber-400 bg-amber-50 text-amber-900"
-        }`}
-      >
-        {stamp.text}
-      </p>
+      {showStamp && (
+        <p
+          className={`mt-1 inline-block rounded px-2 py-0.5 text-xs font-semibold ${
+            stamp.final ? "bg-emerald-50 text-emerald-800" : "border border-amber-400 bg-amber-50 text-amber-900"
+          }`}
+        >
+          {stamp.text}
+        </p>
+      )}
     </header>
   );
 }

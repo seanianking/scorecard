@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 import { requireDirector } from "@/lib/access";
 import { ageOn, eligibilityDate, formatAgeRange } from "@/lib/age";
 import { photoUrl } from "@/lib/photos";
+import { consentStatus } from "@/lib/consent";
+import { consentBadges, consentsByContestant } from "@/lib/consent-display";
 import { describeAssignment, judgeProgress, judgesFor } from "@/lib/assignments";
 import { contestantLabel, resultsLocked } from "@/lib/audit";
 import { OPTIONAL, scoresContestantIn } from "@/lib/sheet";
@@ -49,7 +51,7 @@ export default async function PeoplePage({ params }) {
   const { id } = await params;
   const { pageant } = await requireDirector(id);
 
-  const [invites, contestants, judges, categories, { divisions, contestants: roster }] = await Promise.all([
+  const [invites, contestants, judges, categories, { divisions, contestants: roster }, consents] = await Promise.all([
     db.invite.findMany({ where: { pageantId: id }, orderBy: { createdAt: "desc" } }),
     db.contestant.findMany({
       where: { pageantId: id },
@@ -59,7 +61,13 @@ export default async function PeoplePage({ params }) {
     loadJudges(id),
     loadCategories(id),
     loadRoster(id),
+    // Every consent record in the pageant, in one query, for the badges in the contestant list.
+    db.consent.findMany({
+      where: { contestant: { pageantId: id } },
+      select: { id: true, contestantId: true, kind: true, granted: true, textHash: true, method: true, createdAt: true },
+    }),
   ]);
+  const consentsOf = consentsByContestant(consents);
 
   // PIN sign-in (ROADMAP item 6): which judges are PIN-only, and who is locked out after wrong PINs.
   const now = Date.now();
@@ -195,12 +203,16 @@ export default async function PeoplePage({ params }) {
                     <td className="px-5 py-2.5 text-stone-500">{c.contestantNumber ?? "—"}</td>
                     <td className="px-5 py-2.5">
                       <div className="flex items-center gap-3">
-                        <ContestantPhoto url={photoUrl(c)} name={c.displayName || c.user?.email || "?"} size="sm" />
+                        <ContestantPhoto url={photoUrl(c)} name={c.displayName || "?"} size="sm" />
                         <div>
                           <Link href={`/manage/${id}/contestants/${c.id}`} className="font-medium text-plum-800 hover:underline">
-                            {c.displayName || c.user?.email || "Unnamed contestant"}
+                            {c.displayName || "Unnamed contestant"}
                           </Link>
-                          <div className="text-xs text-stone-500">{c.user?.email ?? "Walk-in (no account)"}</div>
+                          <div className="text-xs text-stone-500">
+                            {c.user?.email
+                              ? `Account: ${c.user.email}`
+                              : `Walk-in${c.guardianName ? ` · Guardian: ${c.guardianName}` : " (no account)"}`}
+                          </div>
                         </div>
                       </div>
                     </td>
@@ -218,7 +230,16 @@ export default async function PeoplePage({ params }) {
                     </td>
                     <td className="px-5 py-2.5">{c.dateOfBirth ? ageOn(c.dateOfBirth, asOf) : "—"}</td>
                     <td className="px-5 py-2.5">
-                      {c.registeredAt ? <Badge tone="green">Registered</Badge> : <Badge tone="amber">Not submitted</Badge>}
+                      <div className="flex flex-wrap gap-1">
+                        {c.registeredAt ? <Badge tone="green">Registered</Badge> : <Badge tone="amber">Not submitted</Badge>}
+                        {consentBadges(consentStatus(consentsOf.get(c.id) ?? [], pageant, { hasPhoto: Boolean(c.photoKey) }), {
+                          registered: Boolean(c.registeredAt),
+                        }).map((b) => (
+                          <Badge key={b.label} tone={b.tone}>
+                            {b.label}
+                          </Badge>
+                        ))}
+                      </div>
                     </td>
                   </tr>
                 ))}

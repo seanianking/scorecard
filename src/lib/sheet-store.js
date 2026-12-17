@@ -1,4 +1,5 @@
 import "server-only";
+import { photoDeclinedIds } from "./photo-consent";
 import { createHash } from "node:crypto";
 import { db } from "./db";
 import { ageOn, eligibilityDate } from "./age";
@@ -162,6 +163,7 @@ export async function loadJudgeSheet({ judge: judgeRow, pageant }) {
   });
   const answersBy = new Map();
   for (const a of answers) answersBy.set(`${a.contestantId}:${a.questionId}`, a.value);
+  const noPhoto = await photoDeclinedIds(contestants.map((c) => c.id));
   const onDate = eligibilityDate(pageant);
 
   return {
@@ -174,7 +176,7 @@ export async function loadJudgeSheet({ judge: judgeRow, pageant }) {
       name: c.displayName,
       ageGroupId: c.ageGroupId,
       enteredEventIds: c.enteredEventIds,
-      photoUrl: photoUrl(c),
+      photoUrl: noPhoto.has(c.id) ? null : photoUrl(c),
       age: c.dateOfBirth ? ageOn(c.dateOfBirth, onDate) : null,
       answers: questions.map((q) => ({ id: q.id, prompt: q.prompt, value: answersBy.get(`${c.id}:${q.id}`) ?? "" })),
     })),

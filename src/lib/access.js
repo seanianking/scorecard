@@ -22,14 +22,36 @@ export async function requireJudge(pageantId) {
   return { user, judge, pageant: judge.pageant };
 }
 
-export async function requireContestant(pageantId) {
+/**
+ * The account holder for a pageant (ROADMAP items 8 and 12): a parent or guardian, or an adult
+ * contestant, holding one or more contestants in it. Returns { user, pageant, contestants } with the
+ * contestants in the order they were added.
+ */
+export async function requireHolder(pageantId) {
   const user = await requireUser();
-  const contestant = await db.contestant.findUnique({
-    where: { pageantId_userId: { pageantId, userId: user.id } },
-    include: { pageant: true },
+  const contestants = await db.contestant.findMany({
+    where: { pageantId, userId: user.id },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
+  if (!contestants.length) notFound();
+  const pageant = await db.pageant.findUnique({ where: { id: pageantId } });
+  if (!pageant) notFound();
+  return { user, pageant, contestants };
+}
+
+/** One contestant the signed-in account holds in this pageant. Returns { user, pageant, contestant }. */
+export async function requireHeldContestant(pageantId, contestantId) {
+  const user = await requireUser();
+  const contestant =
+    typeof contestantId === "string" && contestantId
+      ? await db.contestant.findFirst({
+          where: { id: contestantId, pageantId, userId: user.id },
+          include: { pageant: true },
+        })
+      : null;
   if (!contestant) notFound();
-  return { user, contestant, pageant: contestant.pageant };
+  const { pageant, ...rest } = contestant;
+  return { user, pageant, contestant: rest };
 }
 
 /**

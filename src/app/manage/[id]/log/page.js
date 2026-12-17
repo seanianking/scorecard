@@ -76,11 +76,16 @@ function Pager({ base, filters, page, pages }) {
   );
 }
 
+const DIRECTOR_ONLY_ACTIONS = ["CONSENT_RECORDED"];
+
 export default async function ChangeLogPage({ params, searchParams }) {
   const { id } = await params;
   const query = await searchParams;
   // Directors and tabulators can read the log; nothing here changes anything.
-  await requireStaff(id);
+  const { role } = await requireStaff(id);
+  // Paper consent entries name a child's guardian and their answers; tabulators don't see them
+  // (the same rule as the consent pages, which are director only).
+  const hidden = role === "DIRECTOR" ? [] : DIRECTOR_ONLY_ACTIONS;
 
   const [judges, contestants] = await Promise.all([
     loadJudges(id),
@@ -94,7 +99,7 @@ export default async function ChangeLogPage({ params, searchParams }) {
   // Only accept filter values that belong to this pageant; anything else is ignored.
   const judgeId = judges.some((j) => j.id === one(query.judge)) ? one(query.judge) : "";
   const contestantId = contestants.some((c) => c.id === one(query.contestant)) ? one(query.contestant) : "";
-  const action = Object.hasOwn(AUDIT, one(query.action)) ? one(query.action) : "";
+  const action = Object.hasOwn(AUDIT, one(query.action)) && !hidden.includes(one(query.action)) ? one(query.action) : "";
   const filters = { judge: judgeId, contestant: contestantId, action };
   const filtered = Boolean(judgeId || contestantId || action);
 
@@ -102,7 +107,7 @@ export default async function ChangeLogPage({ params, searchParams }) {
     pageantId: id,
     ...(judgeId && { judgeId }),
     ...(contestantId && { contestantId }),
-    ...(action && { action }),
+    ...(action ? { action } : hidden.length ? { action: { notIn: hidden } } : {}),
   };
   const total = await db.auditEntry.count({ where });
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -158,7 +163,7 @@ export default async function ChangeLogPage({ params, searchParams }) {
           <Field label="Type of change">
             <Select name="action" defaultValue={action}>
               <option value="">All changes</option>
-              {Object.entries(AUDIT).map(([key, label]) => (
+              {Object.entries(AUDIT).filter(([key]) => !hidden.includes(key)).map(([key, label]) => (
                 <option key={key} value={key}>
                   {label}
                 </option>

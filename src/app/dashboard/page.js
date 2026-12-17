@@ -39,12 +39,20 @@ export default async function Dashboard() {
     }),
     db.contestant.findMany({
       where: { userId: user.id },
-      include: { pageant: true, ageGroup: true },
-      orderBy: { createdAt: "desc" },
+      include: { pageant: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
     db.judge.findMany({ where: { userId: user.id }, include: { pageant: true }, orderBy: { createdAt: "desc" } }),
     db.tabulator.findMany({ where: { userId: user.id }, include: { pageant: true }, orderBy: { createdAt: "desc" } }),
   ]);
+
+  // One card per pageant, listing the contestants this account holds in it (newest pageant first).
+  const byPageant = new Map();
+  for (const c of competing) {
+    if (!byPageant.has(c.pageantId)) byPageant.set(c.pageantId, { pageant: c.pageant, entries: [] });
+    byPageant.get(c.pageantId).entries.push(c);
+  }
+  const competingPageants = [...byPageant.values()].sort((a, b) => b.pageant.createdAt - a.pageant.createdAt);
 
   return (
     <div>
@@ -80,20 +88,23 @@ export default async function Dashboard() {
           )}
         </Panel>
 
-        {competing.length > 0 && (
-          <Panel title="Competing" description="Pageants you've been invited to compete in.">
+        {competingPageants.length > 0 && (
+          <Panel title="Competing" description="Pageants you're registering contestants in, yourself or your children.">
             <ul className="-mx-3 divide-y divide-stone-100">
-              {competing.map((c) => (
+              {competingPageants.map(({ pageant, entries }) => (
                 <PageantRow
-                  key={c.id}
-                  href={`/compete/${c.pageantId}`}
-                  pageant={c.pageant}
+                  key={pageant.id}
+                  href={`/compete/${pageant.id}`}
+                  pageant={pageant}
                   extra={
-                    c.registeredAt ? (
-                      c.ageGroup && <Badge>{c.ageGroup.name}</Badge>
-                    ) : (
-                      <Badge tone="amber">Registration incomplete</Badge>
-                    )
+                    <span className="flex flex-wrap justify-end gap-1.5">
+                      {entries.map((c) => (
+                        <Badge key={c.id} tone={c.registeredAt ? "neutral" : "amber"}>
+                          {c.displayName || "New entry"}
+                          {!c.registeredAt && " (not registered yet)"}
+                        </Badge>
+                      ))}
+                    </span>
                   }
                 />
               ))}

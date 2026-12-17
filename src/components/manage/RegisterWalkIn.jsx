@@ -3,9 +3,11 @@
 import { useActionState, useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import PhotoUploader from "@/components/PhotoUploader";
-import { Field, Input } from "@/components/ui";
+import { Checkbox, Field, Input } from "@/components/ui";
 import { removeContestantPhoto, uploadContestantPhoto } from "@/app/actions/photos";
-import { ageOn, fitsAgeGroup, formatDate, parseDateInput } from "@/lib/age";
+import { ageOn, fitsAgeGroup, formatDate, parseDateInput, placeInDivision } from "@/lib/age";
+import { WAIVER_HASH_FIELD, consentHash, needsGuardian, signingAge } from "@/lib/consent";
+import { PAPER_FIELDS } from "@/lib/consent-display";
 import {
   BioQuestionFields,
   birthdayNeeded,
@@ -20,12 +22,17 @@ import {
  * the person just registered.
  *
  * `registered` maps contestant id -> { name, number, photoUrl } so the photo card stays current
- * after the page refreshes.
+ * after the page refreshes. `waiverText` is the pageant's waiver ("" = none).
+ *
+ * Entering a date of birth places the contestant in the division their age fits (ROADMAP item 12),
+ * unless the director picked one by hand that still fits.
  */
-export default function RegisterWalkIn({ pageantId, action, divisions, questions, optionalEvents, asOf, registered }) {
+export default function RegisterWalkIn({ pageantId, action, divisions, questions, optionalEvents, asOf, today, registered, waiverText = "" }) {
   const [state, formAction, pending] = useActionState(action, null);
   const [, startTransition] = useTransition();
   const [divisionId, setDivisionId] = useState("");
+  const [pickedByHand, setPickedByHand] = useState(false);
+  const [publicity, setPublicity] = useState("");
   const [dob, setDob] = useState("");
   const [eventIds, setEventIds] = useState([]);
   const [formKey, setFormKey] = useState(0);
@@ -35,14 +42,21 @@ export default function RegisterWalkIn({ pageantId, action, divisions, questions
     if (!state?.ok) return;
     setDob("");
     setEventIds([]);
+    setPublicity("");
     setFormKey((k) => k + 1); // remounts the uncontrolled inputs (name, bio answers) empty
   }, [state]);
 
   const dobDate = parseDateInput(dob);
   const age = dobDate ? ageOn(dobDate, asOf) : null;
-  // A division the entered age doesn't fit can't stay chosen.
+  // A division picked by hand stays chosen while the age fits it; otherwise the age places them.
   const picked = divisions.find((d) => d.id === divisionId);
-  const chosen = picked && (age === null || fitsAgeGroup(picked, age)) ? divisionId : "";
+  const pickedFits = picked && (age === null || fitsAgeGroup(picked, age));
+  const suggested = age !== null ? placeInDivision(divisions, age).suggested : null;
+  const autoPlaced = !(pickedByHand && pickedFits) && Boolean(suggested);
+  const chosen = autoPlaced ? suggested : pickedFits ? divisionId : "";
+  const placedName = autoPlaced ? divisions.find((d) => d.id === suggested)?.name : null;
+  // Who may sign depends on age today (the division uses the event date).
+  const guardianRequired = needsGuardian(dobDate ? signingAge(dobDate, today) : null);
   const needBirthday = birthdayNeeded(divisions, chosen);
   const hasRequiredQuestions = questions.some((q) => q.required);
 
@@ -90,6 +104,7 @@ export default function RegisterWalkIn({ pageantId, action, divisions, questions
       )}
 
       <form key={formKey} onSubmit={onSubmit} className="grid gap-6">
+        {waiverText && <input type="hidden" name={WAIVER_HASH_FIELD} value={consentHash(waiverText)} />}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Name" className="sm:col-span-2">
             <Input name="displayName" required maxLength={100} autoComplete="off" placeholder="Contestant's name" />
@@ -110,7 +125,77 @@ export default function RegisterWalkIn({ pageantId, action, divisions, questions
 
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-sm font-medium text-stone-700">Division</legend>
-          <DivisionRadios divisions={divisions} value={chosen} onChange={setDivisionId} age={age} disableUnfit />
+          <DivisionRadios
+            divisions={divisions}
+            value={chosen}
+            onChange={(id) => {
+              setDivisionId(id);
+              setPickedByHand(true);
+            }}
+            age={age}
+            disableUnfit
+          />
+          {placedName && (
+            <p role="status" className="text-sm text-emerald-800">
+              Placed in {placedName} by age. Choose another division if that&rsquo;s not right.
+            </p>
+          )}
+        </fieldset>
+
+        <Field
+          label={guardianRequired ? "Parent or guardian name" : "Parent or guardian name (optional)"}
+          hint={
+            guardianRequired
+              ? age === null
+                ? "Needed unless a date of birth shows the contestant is 18 or over."
+                : "The contestant is under 18, so a parent or guardian registers them."
+              : "The contestant is an adult, so this can be left blank."
+          }
+        >
+          <Input name="guardianName" required={guardianRequired} maxLength={100} autoComplete="off" />
+        </Field>
+
+        <fieldset className="grid gap-1 rounded-lg border border-stone-200 p-4">
+          <legend className="px-1 text-sm font-medium text-stone-700">Paper forms collected</legend>
+          <p className="text-xs text-stone-500">
+            Tick only what was signed on paper today. Keep the paper forms; this records that you have them.
+          </p>
+          {waiverText && (
+            <div>
+              <Checkbox name={PAPER_FIELDS.WAIVER} value="yes" label="Waiver signed on paper" />
+              <details className="ml-8 text-xs text-stone-500">
+                <summary className="inline-flex min-h-11 cursor-pointer items-center">Show the waiver wording</summary>
+                <p className="whitespace-pre-wrap pb-2">{waiverText}</p>
+              </details>
+            </div>
+          )}
+          <Checkbox
+            name={PAPER_FIELDS.PHOTO_JUDGING}
+            value="yes"
+            label="Agreed on paper to a photo for judging (seen only by the director and judges)"
+          />
+          <div role="radiogroup" aria-label="Photo shared publicly" className="mt-1 grid gap-1">
+            <span className="text-sm text-stone-700">Photo, name and placings shared publicly?</span>
+            <div className="flex flex-wrap gap-x-5">
+              {[
+                ["yes", "Yes"],
+                ["no", "No"],
+                ["", "Not asked"],
+              ].map(([value, label]) => (
+                <label key={value || "unasked"} className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-stone-700">
+                  <input
+                    type="radio"
+                    name={PAPER_FIELDS.PHOTO_PUBLICITY}
+                    value={value}
+                    checked={publicity === value}
+                    onChange={() => setPublicity(value)}
+                    className="h-5 w-5 accent-plum-700"
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </div>
         </fieldset>
 
         <OptionalEventChoices
