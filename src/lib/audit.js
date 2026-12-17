@@ -23,6 +23,13 @@ export const AUDIT = {
   CONTESTANT_REMOVED: "Contestant removed",
   JUDGE_REMOVED: "Judge removed",
   RESULTS_EXPORTED: "Results exported",
+  PIN_SIGNIN_CHANGED: "Judge PIN sign-in changed",
+  JUDGE_PIN_SET: "Judge PIN set",
+  JUDGE_ADDED: "Judge added",
+  PIN_LOCKOUT: "PIN sign-in locked after failed attempts",
+  PIN_LOCKOUT_CLEARED: "PIN sign-in lock lifted",
+  TABULATOR_ADDED: "Tabulator added",
+  TABULATOR_REMOVED: "Tabulator removed",
 };
 
 /**

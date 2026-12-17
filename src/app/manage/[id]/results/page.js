@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireDirector } from "@/lib/access";
+import { requireStaff } from "@/lib/access";
 import { formatAgeRange } from "@/lib/age";
 import { loadResults } from "@/lib/results";
 import { photoUrl } from "@/lib/photos";
@@ -47,17 +47,25 @@ function Rank({ rank }) {
   );
 }
 
-function ContestantCell({ pageantId, contestant }) {
+/** Links to the contestant's page for the director; plain text for a tabulator (that page is director-only). */
+function ContestantCell({ pageantId, contestant, linked }) {
+  const inner = (
+    <>
+      {/* The photo route serves directors, judges and the contestant only, so tabulators see initials. */}
+      <ContestantPhoto url={linked ? photoUrl(contestant) : null} name={contestant.displayName} size="sm" />
+      <span>
+        {contestant.contestantNumber != null && <span className="mr-1.5 text-stone-400">{contestant.contestantNumber}</span>}
+        {contestant.displayName || "Unnamed contestant"}
+      </span>
+    </>
+  );
+  if (!linked) return <div className="flex min-h-11 items-center gap-3 font-medium text-stone-900">{inner}</div>;
   return (
     <Link
       href={`/manage/${pageantId}/contestants/${contestant.id}`}
       className="flex min-h-11 items-center gap-3 font-medium text-plum-800 hover:underline"
     >
-      <ContestantPhoto url={photoUrl(contestant)} name={contestant.displayName} size="sm" />
-      <span>
-        {contestant.contestantNumber != null && <span className="mr-1.5 text-stone-400">{contestant.contestantNumber}</span>}
-        {contestant.displayName || "Unnamed contestant"}
-      </span>
+      {inner}
     </Link>
   );
 }
@@ -77,14 +85,16 @@ function divisionSections(divisions, byDivision) {
 
 export default async function ResultsPage({ params }) {
   const { id } = await params;
-  const { pageant } = await requireDirector(id);
+  const { pageant, role } = await requireStaff(id);
+  // Tabulators see the same results, without the director's controls (the actions refuse them anyway).
+  const isDirector = role === "DIRECTOR";
   const { events, divisions, groups, rows, optionalStandings, judgeCount, dropHighLow, tieBreakEventIds, awards } = await loadResults(id);
   const eventNames = new Map(events.map((e) => [e.id, e.name]));
   const tieBreakNames = tieBreakEventIds.map((eid) => eventNames.get(eid)).filter(Boolean);
   const compulsory = events.filter((e) => e.kind === COMPULSORY);
 
   const publish =
-    pageant.status === "COMPLETE" ? (
+    pageant.status === "COMPLETE" && isDirector ? (
       <Panel title="Share with contestants">
         <div className="flex flex-wrap items-center gap-3">
           <PublishControl published={pageant.resultsPublished} signedOff={Boolean(pageant.signedOffAt)} action={setResultsPublished.bind(null, id)} />
@@ -141,11 +151,16 @@ export default async function ResultsPage({ params }) {
         </Notice>
       )}
 
-      <AwardsPanel pageantId={id} awards={awards} divisions={divisions} />
+      <AwardsPanel pageantId={id} awards={awards} divisions={divisions} canManage={isDirector} />
 
       {compulsory.length === 0 && (
         <Notice tone="amber">
-          There are no categories yet, so there are no totals to rank. <Link href={`/manage/${id}/events`} className="underline">Set up categories</Link>
+          There are no categories yet, so there are no totals to rank.{" "}
+          {isDirector && (
+            <Link href={`/manage/${id}/events`} className="underline">
+              Set up categories
+            </Link>
+          )}
         </Notice>
       )}
 
@@ -179,7 +194,7 @@ export default async function ResultsPage({ params }) {
                         </div>
                       </td>
                       <td className="px-3 py-2">
-                        <ContestantCell pageantId={id} contestant={r.contestant} />
+                        <ContestantCell pageantId={id} contestant={r.contestant} linked={isDirector} />
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 font-semibold tabular-nums">
                         {num(r.totalPoints)} <span className="text-xs font-normal text-stone-500">of {num(r.totalPossible)}</span>
@@ -225,7 +240,7 @@ export default async function ResultsPage({ params }) {
           {section.list.some((r) => r.tied) && (
             <p className="mt-3 text-xs text-amber-800">
               Tied: these contestants are still level after {tieBreakNames.length ? "every tie-break" : "their totals (no tie-breaks are set)"}.
-              The director decides their order.
+              {isDirector ? "You decide" : "The director decides"} their order.
             </p>
           )}
         </Panel>
@@ -268,7 +283,7 @@ export default async function ResultsPage({ params }) {
                                     </div>
                                   </td>
                                   <td className="px-3 py-2">
-                                    <ContestantCell pageantId={id} contestant={entry.contestant} />
+                                    <ContestantCell pageantId={id} contestant={entry.contestant} linked={isDirector} />
                                   </td>
                                   <td className="px-3 py-2 font-semibold tabular-nums">{num(entry.percent)}%</td>
                                   <td className="px-5 py-2">

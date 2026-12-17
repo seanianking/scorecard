@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
-import { requireDirector } from "@/lib/access";
+import { requireStaff } from "@/lib/access";
 import { contestantLabel } from "@/lib/audit";
 import { loadResults } from "@/lib/results";
 import { NO_DIVISION, NO_DIVISION_NAME } from "@/lib/output";
@@ -15,7 +15,7 @@ export const metadata = { title: "Contestant score sheets" };
 export default async function ContestantSheetsPrint({ params, searchParams }) {
   const { id } = await params;
   const { contestant: contestantParam, comments: commentsParam } = await searchParams;
-  const { pageant } = await requireDirector(id);
+  const { pageant } = await requireStaff(id);
   const includeComments = commentsParam !== "0";
 
   const { events, divisions, rows, groups, optionalStandings, judges, awards, dropHighLow } = await loadResults(id);

@@ -9,9 +9,10 @@ const isFinal = resultsAreFinal;
 const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
 
 /**
- * Shared GET handler for the CSV downloads on the Print & export tab. Only the pageant's director may
- * download (anyone else gets 404, as with pages, so we don't reveal which pageants exist). Every
- * download goes in the change log, since the files hold contestants' names and scores.
+ * Shared GET handler for the CSV downloads on the Print & export tab. Only the pageant's director or
+ * one of its tabulators may download (anyone else gets 404, as with pages, so we don't reveal which
+ * pageants exist). Every download goes in the change log under the person who downloaded it, since
+ * the files hold contestants' names and scores.
  *
  * `build(pageantId)` returns the CSV rows (header first). `what` names the file ("results");
  * "-provisional" is added to the filename until the results are signed off.
@@ -21,7 +22,14 @@ export async function csvExport(params, { what, subject, build }) {
   const user = await getCurrentUser();
   if (!user || typeof id !== "string") return notFound();
   const pageant = await db.pageant.findUnique({ where: { id } });
-  if (!pageant || pageant.directorId !== user.id) return notFound();
+  if (!pageant) return notFound();
+  if (pageant.directorId !== user.id) {
+    const tabulator = await db.tabulator.findUnique({
+      where: { pageantId_userId: { pageantId: id, userId: user.id } },
+      select: { id: true },
+    });
+    if (!tabulator) return notFound();
+  }
 
   const rows = await build(id);
   const final = isFinal(pageant);

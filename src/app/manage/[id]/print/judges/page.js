@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requireDirector } from "@/lib/access";
+import { requireStaff } from "@/lib/access";
 import { loadCategories, loadJudges, loadRoster, loadSections } from "@/lib/sheet-store";
 import { PrintToolbar } from "@/components/print/PrintChrome";
 import { JudgeSheet } from "@/components/print/JudgeSheet";
@@ -11,7 +11,7 @@ export const metadata = { title: "Judge score sheets" };
 export default async function JudgeSheetsPrint({ params, searchParams }) {
   const { id } = await params;
   const { judge: judgeParam } = await searchParams;
-  const { pageant } = await requireDirector(id);
+  const { pageant } = await requireStaff(id);
 
   const [judges, events, { divisions, contestants }] = await Promise.all([loadJudges(id), loadCategories(id), loadRoster(id)]);
 

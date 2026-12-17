@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireDirector } from "@/lib/access";
+import { requireStaff } from "@/lib/access";
 import { judgeProgress, judgeScores } from "@/lib/assignments";
 import { loadResults } from "@/lib/results";
 import { OPTIONAL } from "@/lib/sheet";
@@ -129,7 +129,10 @@ function EventPills({ base, events, selectedId }) {
 export default async function ScoringPage({ params, searchParams }) {
   const { id } = await params;
   const { event: eventParam } = await searchParams;
-  const { pageant } = await requireDirector(id);
+  const { pageant, role } = await requireStaff(id);
+  // Tabulators watch the same grid, without Reopen or links to director-only pages (reopenJudge
+  // refuses them anyway).
+  const isDirector = role === "DIRECTOR";
   const { events, divisions, rows, judges } = await loadResults(id);
   const sectionsByJudge = new Map(
     await Promise.all(judges.map(async (j) => [j.id, await loadSections(j.id, id)])),
@@ -173,10 +176,16 @@ export default async function ScoringPage({ params, searchParams }) {
         {header}
         {!judges.length ? (
           <EmptyState title="No judges yet">
-            <Link href={`/manage/${id}/people`} className="text-plum-700 hover:underline">
-              Invite judges
-            </Link>{" "}
-            to see their progress here.
+            {isDirector ? (
+              <>
+                <Link href={`/manage/${id}/people`} className="text-plum-700 hover:underline">
+                  Invite judges
+                </Link>{" "}
+                to see their progress here.
+              </>
+            ) : (
+              "Judges' progress shows here once the director invites them."
+            )}
           </EmptyState>
         ) : (
           <EmptyState title="No registered contestants yet">The grid fills in as contestants register.</EmptyState>
@@ -190,7 +199,9 @@ export default async function ScoringPage({ params, searchParams }) {
       {header}
 
       {(pageant.status === "SETUP" || pageant.status === "REGISTRATION") && (
-        <Notice tone="plum">Judging hasn&rsquo;t started yet. Start judging from the Overview tab.</Notice>
+        <Notice tone="plum">
+          Judging hasn&rsquo;t started yet.{isDirector ? " Start judging from the Overview tab." : ""}
+        </Notice>
       )}
       {pageant.status === "COMPLETE" && <Notice tone="green">Judging is closed and scores are locked.</Notice>}
       {outOfRange > 0 && (
@@ -225,7 +236,8 @@ export default async function ScoringPage({ params, searchParams }) {
                           <>
                             <Badge tone="amber">Submitted</Badge>
                             <span className="text-amber-800">
-                              {plural(addedSince, "new score")} added since. Reopen them to finish.
+                              {plural(addedSince, "new score")} added since.{" "}
+                              {isDirector ? "Reopen them to finish." : "The director can reopen them to finish."}
                             </span>
                           </>
                         ) : j.submittedAt ? (
@@ -238,7 +250,7 @@ export default async function ScoringPage({ params, searchParams }) {
                           </span>
                         )}
                         <span>{j.lastSyncedAt ? `Last sent ${timeAgo(j.lastSyncedAt, now.getTime())}` : "Hasn't sent scores yet"}</span>
-                        {j.submittedAt && judging && (
+                        {j.submittedAt && judging && isDirector && (
                           <ScoringReopen action={reopenJudge.bind(null, id, j.id)} judgeName={j.name || "this judge"} />
                         )}
                       </div>
@@ -261,13 +273,20 @@ export default async function ScoringPage({ params, searchParams }) {
                 {g.list.map((c) => (
                   <tr key={c.id}>
                     <th scope="row" className="sticky left-0 z-10 border-b border-stone-100 bg-white px-4 py-1 font-normal">
-                      <Link
-                        href={`/manage/${id}/contestants/${c.id}`}
-                        className="flex min-h-11 items-center gap-2 font-medium text-plum-800 hover:underline"
-                      >
-                        {c.contestantNumber != null && <span className="tabular-nums text-stone-400">#{c.contestantNumber}</span>}
-                        {c.displayName || "Unnamed contestant"}
-                      </Link>
+                      {isDirector ? (
+                        <Link
+                          href={`/manage/${id}/contestants/${c.id}`}
+                          className="flex min-h-11 items-center gap-2 font-medium text-plum-800 hover:underline"
+                        >
+                          {c.contestantNumber != null && <span className="tabular-nums text-stone-400">#{c.contestantNumber}</span>}
+                          {c.displayName || "Unnamed contestant"}
+                        </Link>
+                      ) : (
+                        <span className="flex min-h-11 items-center gap-2 font-medium text-stone-900">
+                          {c.contestantNumber != null && <span className="tabular-nums text-stone-400">#{c.contestantNumber}</span>}
+                          {c.displayName || "Unnamed contestant"}
+                        </span>
+                      )}
                     </th>
                     {judges.map((j) => {
                       const cell = cellFor(j, c, shown, sectionsByJudge.get(j.id), byScore);

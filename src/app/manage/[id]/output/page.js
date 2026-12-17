@@ -1,4 +1,4 @@
-import { requireDirector } from "@/lib/access";
+import { requireStaff } from "@/lib/access";
 import { contestantLabel } from "@/lib/audit";
 import { EMCEE_PLACES_DEFAULT, EMCEE_PLACES_MAX } from "@/lib/output";
 import { loadJudges, loadRoster } from "@/lib/sheet-store";
@@ -14,7 +14,8 @@ const secondaryClass = `${buttonClass} border border-stone-300 bg-white text-sto
 
 export default async function OutputPage({ params }) {
   const { id } = await params;
-  const { pageant } = await requireDirector(id);
+  const { pageant, role } = await requireStaff(id);
+  const isDirector = role === "DIRECTOR";
   const [judges, { contestants }] = await Promise.all([loadJudges(id), loadRoster(id)]);
   const stamp = resultsStamp(pageant);
   const base = `/manage/${id}`;
@@ -30,8 +31,8 @@ export default async function OutputPage({ params }) {
         <Notice tone="green">{stamp.text}.</Notice>
       ) : (
         <Notice tone="amber">
-          {stamp.text}. Printouts and exports made now are marked provisional. Once judging is complete and you sign off the
-          results, they are marked final.
+          {stamp.text}. Printouts and exports made now are marked provisional. Once judging is complete and{" "}
+          {isDirector ? "you sign off the results" : "the director signs off the results"}, they are marked final.
         </Notice>
       )}
 
@@ -64,7 +65,9 @@ export default async function OutputPage({ params }) {
 
       <Panel title="Judge score sheets" description="Each judge's scores and comments, one judge per page.">
         {judges.length === 0 ? (
-          <EmptyState title="No judges yet">Add judges on the Contestants & judges tab.</EmptyState>
+          <EmptyState title="No judges yet">
+            {isDirector ? "Add judges on the Contestants & judges tab." : "The director hasn't added any judges yet."}
+          </EmptyState>
         ) : (
           <div className="flex flex-wrap gap-2">
             <ButtonLink href={`${base}/print/judges`}>All judges</ButtonLink>

@@ -4,7 +4,8 @@ Pageant management and tabulation for directors, contestants and judges, built t
 
 - **Directors** start a pageant from a template, then set up its divisions, bio questions, categories (each worth a share of the total), optional events, score ranges, required checklists and canned comments. They invite contestants and judges by link, register walk-ins themselves, move the pageant through its stages, and publish results.
 - **Contestants** accept an invite, upload a photo, choose a division they're eligible for (checked against their date of birth on the event date), enter any optional events, and answer the bio questions. After results are published they see their placement, scores and anonymized judge feedback.
-- **Judges** score each contestant category by category on a tablet, tick the required checklist, and leave written feedback. They see the contestant's photo, number and bio while scoring, so they can confirm they have the right person on stage or in an interview. The score sheet keeps working when the connection drops.
+- **Tabulators** (invited by link) watch the Scoring grid, Results, Print & export and the Change log, but can't change anything.
+- **Judges** sign in with an email account from an invite link, or with the pageant's event code and a 6-digit PIN at `/join` (no email needed). They score each contestant category by category on a tablet, tick the required checklist, and leave written feedback. They see the contestant's photo, number and bio while scoring, so they can confirm they have the right person on stage or in an interview. The score sheet keeps working when the connection drops.
 
 What's built and what's next: [ROADMAP.md](ROADMAP.md) (numbered items, so "item 4" always means the same thing). Background research on Hello Tiara and Tally Genie: [docs/research/competitors.md](docs/research/competitors.md).
 
@@ -115,6 +116,12 @@ Judges see contestants in stage order (division, then number) with their photo a
 - **Closing and sign-off.** Marking the pageant complete needs every judge to have submitted, or ticking "Close judging anyway" with a reason. The director then signs off the results (full name and "I've checked these results") before they can be published.
 - **Change log.** The **Change log** tab lists, newest first, every score entered, changed or cleared, every comment and checklist change, and every submission, reopening, assignment change, status change, sign-off and publish, with who did it, when, the before and after values, and the reason where one is required. Entries are only ever added, in the same database transaction as the change. See [src/lib/audit.js](src/lib/audit.js).
 
+## Judge PINs and tabulators
+
+- **PIN sign-in.** On the **Contestants & judges** tab, the director turns on PIN sign-in, which gives the pageant an event code such as `K7M-PQ2` (no look-alike characters), and adds judges by name. Each new judge's 6-digit PIN is shown once; only a bcrypt hash is stored. Judges go to `/join`, type the event code, tap their name and enter their PIN. A PIN judge has no email or password, can only judge that one pageant, and is signed in for 3 days.
+- **Guessing limits.** 5 wrong PINs for a judge in 15 minutes lock that judge; 30 wrong PINs across the pageant lock PIN sign-in for the pageant. While locked, PINs aren't even checked. Locks are recorded in the change log, and the director can lift them, reset a judge's PIN (which signs that judge's tablet out) or change the event code (tablets already signed in stay signed in). Every attempt is kept in `PinAttempt`. See [src/lib/pin.js](src/lib/pin.js).
+- **Tabulators.** The director creates a **Tabulator** invite link. A tabulator sees only the Scoring, Results, Print & export and Change log tabs, can print and export (logged under their name), and can't reopen judges, publish or change anything. Someone who judges or competes in a pageant can't also tabulate it. Removing a tabulator takes effect on their next page load.
+
 ## Print and export
 
 The **Print & export** tab (directors only) has:
@@ -170,13 +177,14 @@ tests/                      node:test unit tests (npm test)
 
 - Passwords are hashed with bcrypt (cost 12). Session tokens are random 256-bit values, stored only as SHA-256 hashes, and sent in `httpOnly`, `SameSite=Lax` cookies (`Secure` in production).
 - Authorization is enforced in every server action and page, not in middleware. Users who lack access to a pageant get a 404.
-- Judge invite links are always single-use. Contestant links can be single-use or reusable, and any link can be revoked.
+- PINs are 6 random digits, hashed with bcrypt and shown to the director once; they only ever sign in a judge account with no email, so a PIN can never unlock a full account. PIN attempts are rate-limited per judge and per pageant (above). The `/join` event-code lookup itself isn't rate-limited yet; see the production checklist.
+- Judge and tabulator invite links are always single-use. Contestant links can be single-use or reusable, and any link can be revoked.
 - `Referrer-Policy: no-referrer` keeps invite tokens from leaking to other sites.
 
 ## Production checklist
 
 - Switch the Prisma `provider` to `postgresql` and point `DATABASE_URL` at a managed database.
-- Add rate limiting to login and registration.
+- Add rate limiting to login, registration and the `/join` event-code lookup (per IP, at the proxy or with a shared store). PIN attempts are already limited per judge and per pageant.
 - Add email delivery for invites and password resets (both are currently link-based or missing).
 - Move photo storage to a private object store (e.g. S3 with no public access). The local disk doesn't survive redeploys and isn't shared across instances. Define a retention policy for contestant photos, which may include minors.
 - Serve the app over HTTPS and install it to the Home Screen on judge tablets. Safari can clear a site's stored data (including unsynced score sheet changes) after 7 days without use otherwise. See the offline pitfalls in [ROADMAP.md](ROADMAP.md#offline-and-tablet-pitfalls).

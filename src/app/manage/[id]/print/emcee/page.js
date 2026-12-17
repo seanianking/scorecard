@@ -1,4 +1,4 @@
-import { requireDirector } from "@/lib/access";
+import { requireStaff } from "@/lib/access";
 import { loadResults } from "@/lib/results";
 import { EMCEE_PLACES_DEFAULT, EMCEE_PLACES_MAX, emceeCards } from "@/lib/output";
 import { PrintHeader, PrintToolbar } from "@/components/print/PrintChrome";
@@ -16,7 +16,7 @@ function parsePlaces(raw) {
 
 export default async function EmceeCardsPage({ params, searchParams }) {
   const { id } = await params;
-  const { pageant } = await requireDirector(id);
+  const { pageant } = await requireStaff(id);
   const places = parsePlaces((await searchParams)?.places);
   const { divisions, groups, optionalStandings, awards, rows } = await loadResults(id);
   const cards = emceeCards({ divisions, groups, optionalStandings, awards, places, rows });

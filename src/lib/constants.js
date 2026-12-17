@@ -27,6 +27,8 @@ export const QUESTION_TYPES = {
 export const INVITE_ROLES = {
   CONTESTANT: "Contestant",
   JUDGE: "Judge",
+  // Read-only results staff: Scoring, Results, Print & export and the Change log (ROADMAP item 6).
+  TABULATOR: "Tabulator (sees scoring and results, can't change anything)",
 };
 
 export const SESSION_COOKIE = "sc_session";

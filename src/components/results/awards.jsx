@@ -54,17 +54,32 @@ export function TieMarks({ tied, tieBrokenBy }) {
   );
 }
 
-/** The director's Awards panel on the Results page. */
-export function AwardsPanel({ pageantId, awards, divisions }) {
-  const setupLink = (
+function WinnerName({ contestant }) {
+  return (
+    <>
+      {contestant.contestantNumber != null && <span className="mr-1.5 text-stone-400">{contestant.contestantNumber}</span>}
+      {contestant.displayName || "Unnamed contestant"}
+    </>
+  );
+}
+
+/**
+ * The Awards panel on the Results page. `canManage` (the director) adds the "Set up awards" link and
+ * links each winner to the director-only contestant page; tabulators see plain names.
+ */
+export function AwardsPanel({ pageantId, awards, divisions, canManage = true }) {
+  const setupLink = canManage ? (
     <Link href={`/manage/${pageantId}/awards`} className="inline-flex min-h-11 items-center text-sm font-medium text-plum-700 hover:underline">
       Set up awards
     </Link>
-  );
+  ) : null;
   if (!awards?.length) {
     return (
       <p className="flex flex-wrap items-center gap-x-2 text-sm text-stone-600">
-        No awards yet. Add High Point, Grand Supreme or Best in category titles and their winners show here. {setupLink}
+        {canManage
+          ? "No awards yet. Add High Point, Grand Supreme or Best in category titles and their winners show here."
+          : "No awards have been set up."}{" "}
+        {setupLink}
       </p>
     );
   }
@@ -88,14 +103,17 @@ export function AwardsPanel({ pageantId, awards, divisions }) {
                 {a.winners.map((w) => (
                   <li key={w.contestant.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                     <span className="w-20 flex-none font-semibold text-plum-800">{placeLabel(w.place, w.tied)}</span>
-                    <Link href={`/manage/${pageantId}/contestants/${w.contestant.id}`} className="font-medium text-stone-900 hover:underline">
-                      {w.contestant.contestantNumber != null && (
-                        <span className="mr-1.5 text-stone-400">{w.contestant.contestantNumber}</span>
-                      )}
-                      {w.contestant.displayName || "Unnamed contestant"}
-                    </Link>
+                    {canManage ? (
+                      <Link href={`/manage/${pageantId}/contestants/${w.contestant.id}`} className="font-medium text-stone-900 hover:underline">
+                        <WinnerName contestant={w.contestant} />
+                      </Link>
+                    ) : (
+                      <span className="font-medium text-stone-900">
+                        <WinnerName contestant={w.contestant} />
+                      </span>
+                    )}
                     <span className="tabular-nums text-stone-600">{num(w.percent)}%</span>
-                    {w.tied && <Badge tone="amber">Tied — you decide</Badge>}
+                    {w.tied && <Badge tone="amber">{canManage ? "Tied — you decide" : "Tied — the director decides"}</Badge>}
                     {w.tieBrokenBy && <span className="text-xs text-stone-500">Placed on {w.tieBrokenBy} tie-break</span>}
                   </li>
                 ))}

@@ -39,6 +39,12 @@ The seed keeps every account above and the same password. It replaces the old de
 - Contestants: `ava`, `mia`, `zoe`, `lily` and `grace` `@example.com`.
 - Two walk-ins, Sophie Nguyen and Harper Brooks, were registered at the desk. They have no
   accounts and can't sign in.
+- `tabulator@example.com` (Taylor Tabulator, password `password123`) is its tabulator: they see
+  Scoring, Results, Print & export and the Change log, but can't change anything. This account is
+  created by the seed, so it doesn't exist until you re-seed.
+- **PIN judge Pat Panelist** has no email. Go to <http://localhost:3000/join>, type event code
+  **`SUN-ST7`**, pick Pat Panelist, and enter PIN **`246810`**. Pat judges only the last category.
+  Five wrong PINs in 15 minutes lock Pat out; the director can unlock on the Contestants & judges tab.
 
 Re-seeding doesn't touch "This is my first pageant!" or "The cool pageant".
 

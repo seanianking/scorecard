@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requireAccountUser } from "@/lib/auth";
 import { requireDirector } from "@/lib/access";
 import { parseDateInput } from "@/lib/age";
 import { deletePhoto } from "@/lib/photos";
@@ -43,7 +43,7 @@ const newPageantSchema = pageantSchema.extend({
 });
 
 export async function createPageant(_prev, formData) {
-  const user = await requireUser();
+  const user = await requireAccountUser();
   const { data, error } = parseForm(newPageantSchema, formData);
   if (error) return { error };
 
@@ -292,7 +292,25 @@ export async function deletePageant(pageantId) {
     where: { pageantId, photoKey: { not: null } },
     select: { photoKey: true },
   });
-  await db.pageant.delete({ where: { id: pageantId } });
+  await db.$transaction(async (tx) => {
+    // PIN-only judge accounts exist only for this pageant: sign their tablets out and remove them.
+    const pinJudges = await tx.judge.findMany({ where: { pageantId, user: { email: null } }, select: { userId: true } });
+    const ids = pinJudges.map((j) => j.userId);
+    await tx.pageant.delete({ where: { id: pageantId } });
+    if (ids.length) {
+      await tx.session.deleteMany({ where: { userId: { in: ids } } });
+      await tx.user.deleteMany({
+        where: {
+          id: { in: ids },
+          email: null,
+          judgeIn: { none: {} },
+          contestantIn: { none: {} },
+          directing: { none: {} },
+          tabulating: { none: {} },
+        },
+      });
+    }
+  });
   await Promise.all(photos.map((p) => deletePhoto(p.photoKey)));
   redirect("/dashboard");
 }

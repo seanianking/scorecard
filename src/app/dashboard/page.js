@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requireAccountUser } from "@/lib/auth";
 import { formatDate } from "@/lib/age";
 import { Badge, ButtonLink, EmptyState, PageHeader, Panel, StatusBadge } from "@/components/ui";
 
@@ -29,8 +29,8 @@ function PageantRow({ href, pageant, extra }) {
 }
 
 export default async function Dashboard() {
-  const user = await requireUser("/dashboard");
-  const [directing, competing, judging] = await Promise.all([
+  const user = await requireAccountUser("/dashboard");
+  const [directing, competing, judging, tabulating] = await Promise.all([
     db.pageant.findMany({
       where: { directorId: user.id },
       orderBy: { createdAt: "desc" },
@@ -43,6 +43,7 @@ export default async function Dashboard() {
       orderBy: { createdAt: "desc" },
     }),
     db.judge.findMany({ where: { userId: user.id }, include: { pageant: true }, orderBy: { createdAt: "desc" } }),
+    db.tabulator.findMany({ where: { userId: user.id }, include: { pageant: true }, orderBy: { createdAt: "desc" } }),
   ]);
 
   return (
@@ -108,6 +109,19 @@ export default async function Dashboard() {
             <ul className="-mx-3 divide-y divide-stone-100">
               {judging.map((j) => (
                 <PageantRow key={j.id} href={`/judge/${j.pageantId}`} pageant={j.pageant} />
+              ))}
+            </ul>
+          </Panel>
+        )}
+
+        {tabulating.length > 0 && (
+          <Panel
+            title="Tabulating"
+            description="Pageants you help tabulate: watch scoring, see results, print and export. You can't change anything."
+          >
+            <ul className="-mx-3 divide-y divide-stone-100">
+              {tabulating.map((t) => (
+                <PageantRow key={t.id} href={`/manage/${t.pageantId}/scoring`} pageant={t.pageant} />
               ))}
             </ul>
           </Panel>

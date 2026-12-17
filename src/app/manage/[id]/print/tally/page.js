@@ -1,4 +1,4 @@
-import { requireDirector } from "@/lib/access";
+import { requireStaff } from "@/lib/access";
 import { db } from "@/lib/db";
 import { loadResults } from "@/lib/results";
 import { divisionList } from "@/lib/output";
@@ -10,7 +10,7 @@ export const metadata = { title: "Master tally sheet" };
 
 export default async function TallySheetPage({ params }) {
   const { id } = await params;
-  const { pageant } = await requireDirector(id);
+  const { pageant } = await requireStaff(id);
   const [{ events, divisions, rows, groups, optionalStandings, judges, dropHighLow, tieBreakEventIds }, scores] = await Promise.all([
     loadResults(id),
     db.score.findMany({

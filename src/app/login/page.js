@@ -23,6 +23,12 @@ export default async function LoginPage({ searchParams }) {
           Create an account
         </Link>
       </p>
+      <p className="mt-2 text-center text-sm text-stone-600">
+        Judging with an event code and PIN?{" "}
+        <Link href="/join" className="font-medium text-plum-700 hover:underline">
+          Sign in here
+        </Link>
+      </p>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { requireUser } from "@/lib/auth";
+import { requireAccountUser } from "@/lib/auth";
 import { createPageant } from "@/app/actions/pageants";
 import PageantForm from "@/components/manage/PageantForm";
 import { PageHeader, Panel } from "@/components/ui";
@@ -6,7 +6,7 @@ import { PageHeader, Panel } from "@/components/ui";
 export const metadata = { title: "New pageant" };
 
 export default async function NewPageantPage() {
-  await requireUser("/manage/new");
+  await requireAccountUser("/manage/new");
   return (
     <div className="max-w-2xl">
       <PageHeader

@@ -45,7 +45,8 @@ export async function login(_prev, formData) {
   if (error) return { error };
 
   const user = await db.user.findUnique({ where: { email: data.email } });
-  const valid = user
+  // PIN-only judges have no password, so they can never sign in here.
+  const valid = user?.passwordHash
     ? await verifyPassword(data.password, user.passwordHash)
     : await burnPasswordCheck(data.password);
   if (!user || !valid) return { error: "Incorrect email or password." };

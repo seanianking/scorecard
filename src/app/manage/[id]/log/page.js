@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { requireDirector } from "@/lib/access";
+import { requireStaff } from "@/lib/access";
 import { AUDIT, contestantLabel } from "@/lib/audit";
 import { loadJudges } from "@/lib/sheet-store";
 import LocalTime from "@/components/manage/AuditLogTime";
@@ -79,7 +79,8 @@ function Pager({ base, filters, page, pages }) {
 export default async function ChangeLogPage({ params, searchParams }) {
   const { id } = await params;
   const query = await searchParams;
-  await requireDirector(id);
+  // Directors and tabulators can read the log; nothing here changes anything.
+  await requireStaff(id);
 
   const [judges, contestants] = await Promise.all([
     loadJudges(id),
@@ -107,12 +108,18 @@ export default async function ChangeLogPage({ params, searchParams }) {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const requested = Number.parseInt(one(query.page), 10);
   const page = Number.isFinite(requested) ? Math.min(Math.max(requested, 1), pages) : 1;
-  const entries = await db.auditEntry.findMany({
+  const rows = await db.auditEntry.findMany({
     where,
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     skip: (page - 1) * PAGE_SIZE,
     take: PAGE_SIZE,
   });
+  // Event codes are sign-in secrets. Entries are no longer written with them, but older ones were,
+  // so hide any code-shaped value in PIN sign-in entries from everyone who reads the log.
+  const hideCode = (value) => (/^[A-Z2-9]{3}-[A-Z2-9]{3}$/.test(value ?? "") ? "on" : value);
+  const entries = rows.map((e) =>
+    e.action === "PIN_SIGNIN_CHANGED" ? { ...e, before: hideCode(e.before), after: hideCode(e.after) } : e,
+  );
 
   const base = `/manage/${id}/log`;
 

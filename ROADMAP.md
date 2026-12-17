@@ -17,7 +17,7 @@ These apply to every item below.
 
 - [x] **1. Pageant setup for directors.** Directors set up divisions, categories, optional events, canned comments, score ranges and weights for each event, instead of these being hardcoded. Templates for glitz, natural and scholarship pageants.
   - Built here: Natural, Glitz, Scholarship and Blank templates on the New pageant page. Divisions with optional ages. Categories with a weight (their share of the total), a score range, the divisions they apply to, a required checklist and their own canned comments. Optional events. A default score range with "Apply to all categories". Setup warnings (weights that don't add up to 100%, a category no division gets, and so on). Each form saves when you press Save, rather than automatically like the prototype.
-  - Later: judge PINs come with item 6.
+  - Judge PINs: done in item 6.
 - [x] **2. Number scoring.** Each judge scores each category, with weights. Comments stay next to the scores.
   - Built here: judges tap a whole number then a decimal, or type a score. Each judge has their own sheet, saved as they go, on the tablet first and then to the server. Each sheet shows a weighted total: a category's score ÷ its max × its weight. A category can have several sub-scores (for example Poise and Modeling) with their own weights.
 - [x] **3. Instant tabulation.** Rankings by division, overall and supreme titles, and winners for high-point and optional events. Configurable, for example dropping each contestant's highest and lowest score, and tie-break rules.
@@ -32,12 +32,13 @@ These apply to every item below.
   - Results end with a final lock and sign-off.
   - Every change records who made it, when, and why.
   - Built here: a score range can't be changed in a way that would invalidate scores already given, and any score outside its range is flagged on the judge's sheet and in results. Judges press "Submit my scores", which is only allowed once every score they're assigned is in (and this tablet has sent everything); their sheet is then locked until the director reopens it with a reason. The director's Scoring tab is a live grid of judges × contestants that refreshes every 10 seconds. Marking the pageant complete needs every judge to have submitted, or a reason to close anyway. Results must be signed off (name and a confirmation tick) before they can be published, and reopening judging clears the sign-off. The Change log tab records every score, comment and checklist change, submission, reopening, assignment change, status change, sign-off and publish, with who, when and why.
-  - Later: a separate tabulator role (comes with item 6).
+  - The tabulator role came with item 6.
 - [x] **5. A guided judge screen.** Each judge sees only their assigned division and categories, in stage order, with each contestant's number and photo. A clear "next contestant" button moves them along.
   - Built here: contestants in stage order (division, then number) with their number, photo and bio. Judges can focus on one category and step through contestants with large Previous and Next buttons, or see a contestant's whole sheet. The director assigns each judge to all or some divisions and all or some categories (Contestants & judges tab); a judge's home, sheet, progress and submission cover only their assignment, and the director is warned about any contestant and category that no judge is assigned to.
-- [~] **6. Roles and sign-in.** Roles for director, tabulator, judge, and parent or contestant. Judges join with an event code and a PIN, with no email needed.
+- [x] **6. Roles and sign-in.** Roles for director, tabulator, judge, and parent or contestant. Judges join with an event code and a PIN, with no email needed.
   - Built here: director, judge and contestant accounts, joined through invite links.
-  - Not yet: tabulator and parent roles, and joining with an event code and PIN.
+  - Built here: judges can join with the pageant's event code and a 6-digit PIN at `/join`, with no email. The director adds PIN judges by name, sees each PIN once, can reset PINs (signing that tablet out), change the event code and lift lockouts. Wrong PINs lock a judge (5 in 15 minutes) or the whole pageant (30). A tabulator role, invited by link, sees Scoring, Results, Print & export and the Change log but can't change anything.
+  - Later: parent accounts (with item 12).
 - [x] **7. Results output.** Emcee cards in announcement order, a printable master tally sheet, PDF score sheets per judge and per contestant, and CSV export.
   - Built here: a **Print & export** tab. Emcee cards (each division's places read from lowest to winner, then its optional events, then the awards), a landscape master tally sheet with every judge's scores, score sheets per judge and per contestant (contestant sheets show judges as Judge 1, 2, 3, with comments optional), and CSV downloads of the results and of every individual score. Printouts are ordinary pages: Print, then Save as PDF. Every printout says whether the results are final (signed off) or provisional, and every CSV download goes in the change log.
 

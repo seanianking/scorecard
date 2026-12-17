@@ -32,12 +32,16 @@ export default async function InvitePage({ params }) {
 
   const { pageant } = invite;
   const isJudge = invite.role === "JUDGE";
+  const isTabulator = invite.role === "TABULATOR";
+  const isContestant = invite.role === "CONTESTANT";
   const user = await getCurrentUser();
   const here = `/invite/${encodeURIComponent(token)}`;
 
+  // Tabulators can join at any stage (they may only be needed to print once judging is complete).
   let blocker = null;
+  if (!isJudge && !isTabulator && !isContestant) blocker = "This invite link isn't valid.";
   if (isJudge && pageant.status === "COMPLETE") blocker = "This pageant has finished.";
-  if (!isJudge && pageant.status !== "REGISTRATION") {
+  if (isContestant && pageant.status !== "REGISTRATION") {
     blocker =
       pageant.status === "SETUP"
         ? "Registration hasn't opened yet. This link will work once the director opens it."
@@ -47,7 +51,7 @@ export default async function InvitePage({ params }) {
   return (
     <Shell>
       <p className="text-sm font-semibold uppercase tracking-wider text-plum-700">
-        You're invited to {isJudge ? "judge" : "compete"}
+        {isTabulator ? "You're invited to help tabulate" : `You're invited to ${isJudge ? "judge" : "compete"}`}
       </p>
       <h1 className="mt-1 font-display text-3xl text-stone-900">{pageant.name}</h1>
       <p className="mt-1 text-sm text-stone-500">
@@ -56,18 +60,31 @@ export default async function InvitePage({ params }) {
           .join(" · ")}
       </p>
       {pageant.description && <p className="mt-4 whitespace-pre-wrap text-stone-700">{pageant.description}</p>}
+      {isTabulator && (
+        <p className="mt-4 text-stone-700">
+          As a tabulator you can watch live scoring, see results and awards, print results and score sheets, export
+          them as spreadsheets, and read the change log. You can&rsquo;t change anything.
+        </p>
+      )}
 
       <div className="mt-6 rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
         {blocker ? (
           <Notice tone="amber">{blocker}</Notice>
+        ) : user?.pinOnly ? (
+          <Notice tone="amber">
+            You&rsquo;re signed in on a judge tablet with a PIN. To accept this invitation, sign out and sign in with an
+            email account (or create one).
+          </Notice>
         ) : user ? (
           <div className="flex flex-col gap-3">
             <p className="text-sm text-stone-600">
-              Signed in as <span className="font-medium text-stone-900">{user.email}</span>.
+              Signed in as <span className="font-medium text-stone-900">{user.email || user.name}</span>.
             </p>
             <AcceptInvite
               action={acceptInvite.bind(null, token)}
-              label={isJudge ? "Accept and start judging" : "Accept and register"}
+              label={
+                isTabulator ? "Accept and start tabulating" : isJudge ? "Accept and start judging" : "Accept and register"
+              }
             />
           </div>
         ) : (

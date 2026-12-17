@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { generateToken, requireUser } from "@/lib/auth";
+import { generateToken, requireAccountUser } from "@/lib/auth";
 import { deletePhoto } from "@/lib/photos";
 import { requireDirector } from "@/lib/access";
 import { INVITE_ROLES } from "@/lib/constants";
@@ -31,8 +31,9 @@ export async function createInvite(pageantId, _prev, formData) {
   await requireDirector(pageantId);
   const { data, error } = parseForm(inviteSchema, formData);
   if (error) return { error };
-  // Judge links are always single-use: a forwarded judge link would let anyone score.
-  const singleUse = data.role === "JUDGE" ? true : data.singleUse;
+  // Judge and tabulator links are always single-use: a forwarded judge link would let anyone score,
+  // and a forwarded tabulator link would let anyone see every score.
+  const singleUse = data.role === "JUDGE" || data.role === "TABULATOR" ? true : data.singleUse;
   await db.invite.create({
     data: { pageantId, role: data.role, label: data.label, singleUse, token: generateToken(24) },
   });
@@ -52,8 +53,10 @@ export async function revokeInvite(pageantId, inviteId) {
 
 // ---------- Accepting an invite (any signed-in user) ----------
 
+class RoleConflict extends Error {}
+
 export async function acceptInvite(token, _prev, _formData) {
-  const user = await requireUser(`/invite/${encodeURIComponent(token)}`);
+  const user = await requireAccountUser(`/invite/${encodeURIComponent(token)}`);
   const invite = await db.invite.findUnique({ where: { token }, include: { pageant: true } });
   if (!invite || invite.revokedAt) return { error: "This invite link is no longer valid." };
   if (invite.singleUse && invite.uses > 0) return { error: "This invite link has already been used." };
@@ -61,39 +64,74 @@ export async function acceptInvite(token, _prev, _formData) {
   const { pageant } = invite;
   if (pageant.directorId === user.id) return { error: "You're the director of this pageant." };
 
-  const [existingJudge, existingContestant] = await Promise.all([
-    db.judge.findUnique({ where: { pageantId_userId: { pageantId: pageant.id, userId: user.id } } }),
-    db.contestant.findUnique({ where: { pageantId_userId: { pageantId: pageant.id, userId: user.id } } }),
+  const key = { pageantId_userId: { pageantId: pageant.id, userId: user.id } };
+  const [existingJudge, existingContestant, existingTabulator] = await Promise.all([
+    db.judge.findUnique({ where: key }),
+    db.contestant.findUnique({ where: key }),
+    db.tabulator.findUnique({ where: key }),
   ]);
 
-  if (invite.role === "JUDGE") {
+  // One role per person per pageant: a tabulator sees every judge's scores, so they can't also judge
+  // or compete, and a judge or contestant can't become a tabulator.
+  if (invite.role === "TABULATOR") {
+    if (existingTabulator) redirect(`/manage/${pageant.id}/scoring`);
+    if (existingJudge) return { error: "You're already a judge in this pageant, so you can't tabulate it." };
+    if (existingContestant) return { error: "You're already a contestant in this pageant, so you can't tabulate it." };
+  } else if (invite.role === "JUDGE") {
     if (existingJudge) redirect(`/judge/${pageant.id}`);
     if (existingContestant) return { error: "You're already a contestant in this pageant, so you can't judge it." };
+    if (existingTabulator) return { error: "You're a tabulator for this pageant, so you can't judge it." };
     if (pageant.status === "COMPLETE") return { error: "This pageant has finished." };
-  } else {
+  } else if (invite.role === "CONTESTANT") {
     if (existingContestant) redirect(`/compete/${pageant.id}`);
     if (existingJudge) return { error: "You're already a judge in this pageant, so you can't compete in it." };
+    if (existingTabulator) return { error: "You're a tabulator for this pageant, so you can't compete in it." };
     if (pageant.status !== "REGISTRATION") return { error: "Registration for this pageant isn't open." };
+  } else {
+    return { error: "This invite link is no longer valid." };
   }
 
   // Claim the invite atomically so a single-use link can't be redeemed twice concurrently.
-  const claimed = await db.$transaction(async (tx) => {
-    const { count } = await tx.invite.updateMany({
-      where: { id: invite.id, revokedAt: null, ...(invite.singleUse && { uses: 0 }) },
-      data: { uses: { increment: 1 } },
+  let claimed;
+  try {
+    claimed = await db.$transaction(async (tx) => {
+      const { count } = await tx.invite.updateMany({
+        where: { id: invite.id, revokedAt: null, ...(invite.singleUse && { uses: 0 }) },
+        data: { uses: { increment: 1 } },
+      });
+      if (!count) return false;
+      // Re-check one role per pageant now that this transaction holds the write lock, so two invites
+      // for different roles accepted at the same moment can't both succeed.
+      const [j, c, t] = await Promise.all([
+        tx.judge.findUnique({ where: key, select: { id: true } }),
+        tx.contestant.findUnique({ where: key, select: { id: true } }),
+        tx.tabulator.findUnique({ where: key, select: { id: true } }),
+      ]);
+      if (j || c || t) throw new RoleConflict();
+      if (invite.role === "TABULATOR") {
+        await tx.tabulator.create({ data: { pageantId: pageant.id, userId: user.id } });
+        await audit(tx, pageant.id, { id: user.id, name: user.name }, {
+          action: "TABULATOR_ADDED",
+          subject: user.name || user.email,
+          after: "Can see scoring, results, printouts and exports",
+        });
+      } else if (invite.role === "JUDGE") {
+        await tx.judge.create({ data: { pageantId: pageant.id, userId: user.id } });
+      } else {
+        await tx.contestant.create({ data: { pageantId: pageant.id, userId: user.id, displayName: user.name } });
+      }
+      return true;
     });
-    if (!count) return false;
-    if (invite.role === "JUDGE") {
-      await tx.judge.create({ data: { pageantId: pageant.id, userId: user.id } });
-    } else {
-      await tx.contestant.create({ data: { pageantId: pageant.id, userId: user.id, displayName: user.name } });
-    }
-    return true;
-  });
+  } catch (e) {
+    // Two invites for the same role accepted at once by the same person: the second hits the unique key.
+    if (e?.code === "P2002" || e instanceof RoleConflict) return { error: "You've already joined this pageant." };
+    throw e;
+  }
   if (!claimed) return { error: "This invite link has already been used." };
 
   revalidatePath("/dashboard");
   refresh(pageant.id);
+  if (invite.role === "TABULATOR") redirect(`/manage/${pageant.id}/scoring`);
   redirect(invite.role === "JUDGE" ? `/judge/${pageant.id}` : `/compete/${pageant.id}/register`);
 }
 
@@ -271,10 +309,27 @@ export async function removeJudge(pageantId, judgeId) {
   await db.$transaction(async (tx) => {
     const judge = await tx.judge.findFirst({
       where: { id: judgeId, pageantId },
-      select: { id: true, user: { select: { name: true } }, _count: { select: { scores: true } } },
+      select: {
+        id: true,
+        userId: true,
+        user: { select: { name: true, email: true } },
+        _count: { select: { scores: true } },
+      },
     });
     if (!judge) return;
     await tx.judge.delete({ where: { id: judge.id } });
+    // A PIN-only judge's account exists only for this judging spot: sign their tablet out at once and
+    // delete the account (if it somehow belongs to anything else, keep it but still sign it out).
+    if (judge.user && judge.user.email == null) {
+      await tx.session.deleteMany({ where: { userId: judge.userId } });
+      const other = await tx.user.findUnique({
+        where: { id: judge.userId },
+        select: { _count: { select: { judgeIn: true, contestantIn: true, directing: true, tabulating: true } } },
+      });
+      if (other && Object.values(other._count).every((n) => n === 0)) {
+        await tx.user.delete({ where: { id: judge.userId } });
+      }
+    }
     await audit(tx, pageantId, { id: user.id, name: user.name }, {
       action: "JUDGE_REMOVED",
       judgeId: judge.id,

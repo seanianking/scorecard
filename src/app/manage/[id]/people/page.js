@@ -4,7 +4,7 @@ import { requireDirector } from "@/lib/access";
 import { ageOn, eligibilityDate, formatAgeRange } from "@/lib/age";
 import { photoUrl } from "@/lib/photos";
 import { describeAssignment, judgeProgress, judgesFor } from "@/lib/assignments";
-import { contestantLabel } from "@/lib/audit";
+import { contestantLabel, resultsLocked } from "@/lib/audit";
 import { OPTIONAL, scoresContestantIn } from "@/lib/sheet";
 import { loadCategories, loadJudges, loadRoster, loadSections } from "@/lib/sheet-store";
 import ContestantPhoto from "@/components/ContestantPhoto";
@@ -12,9 +12,31 @@ import { createInvite, removeJudge, revokeInvite, setJudgeAssignment } from "@/a
 import { CreateInvite, LocalTime, RemoveButton, RevokeInvite } from "@/components/manage/PeopleEditors";
 import { JudgeAssignmentEditor } from "@/components/manage/JudgeAssignment";
 import { CopyButton } from "@/components/forms";
+import { INVITE_ROLES } from "@/lib/constants";
+import { formatEventCode, LOCKOUT_WINDOW_MS, lockoutState, minutesUntil } from "@/lib/pin";
+import {
+  addPinJudge,
+  clearPinLockout,
+  disablePinSignIn,
+  enablePinSignIn,
+  regenerateEventCode,
+  resetJudgePin,
+} from "@/app/actions/pin";
+import {
+  PinAddJudge,
+  PinJoinUrl,
+  PinReset,
+  PinSignInControls,
+  PinUnlockButton,
+} from "@/components/manage/PinSignIn";
+import TabulatorsPanel from "@/components/manage/TabulatorsPanel";
 import { Badge, EmptyState, Notice, Panel } from "@/components/ui";
 
 export const metadata = { title: "Contestants & judges" };
+
+const ROLE_TONES = { JUDGE: "amber", TABULATOR: "plum" };
+// Short form for badges ("Tabulator (sees scoring…)" -> "Tabulator").
+const roleLabel = (role) => (INVITE_ROLES[role] ?? role).replace(/\s*\(.*\)$/, "");
 
 function inviteState(invite) {
   if (invite.revokedAt) return { label: "Revoked", tone: "red", active: false };
@@ -37,6 +59,41 @@ export default async function PeoplePage({ params }) {
     loadCategories(id),
     loadRoster(id),
   ]);
+
+  // PIN sign-in (ROADMAP item 6): which judges are PIN-only, and who is locked out after wrong PINs.
+  const now = Date.now();
+  const [pinRows, recentFailures] = await Promise.all([
+    db.judge.findMany({
+      where: { pageantId: id },
+      select: { id: true, pinHash: true, pinFailuresResetAt: true, user: { select: { email: true } } },
+    }),
+    db.pinAttempt.findMany({
+      where: { pageantId: id, success: false, createdAt: { gt: new Date(now - LOCKOUT_WINDOW_MS) } },
+      select: { judgeId: true, createdAt: true },
+    }),
+  ]);
+  const pageantLock = lockoutState({
+    pageantFailures: recentFailures.map((f) => f.createdAt),
+    pageantResetAt: pageant.pinFailuresResetAt,
+    now,
+  });
+  const pinInfo = new Map(
+    pinRows.map((j) => {
+      const pinOnly = j.user?.email == null;
+      const lock = pinOnly
+        ? lockoutState({
+            judgeFailures: recentFailures.filter((f) => f.judgeId === j.id).map((f) => f.createdAt),
+            judgeResetAt: j.pinFailuresResetAt,
+            now,
+          })
+        : { locked: false };
+      return [j.id, { pinOnly, hasPin: j.pinHash != null, locked: lock.locked }];
+    }),
+  );
+  const unlock = clearPinLockout.bind(null, id);
+  const addJudgeBlocked = resultsLocked(pageant)
+    ? "This pageant is complete, so judges can't be added. Move it back to Judging on the Overview tab first."
+    : null;
   const sectionsByJudge = new Map(
     await Promise.all(judges.map(async (j) => [j.id, await loadSections(j.id, id)])),
   );
@@ -77,7 +134,7 @@ export default async function PeoplePage({ params }) {
             </Notice>
           </div>
         )}
-        <CreateInvite action={createInvite.bind(null, id)} />
+        <CreateInvite action={createInvite.bind(null, id)} roles={INVITE_ROLES} />
         {activeInvites.length > 0 && (
           <ul className="mt-5 divide-y divide-stone-100 border-t border-stone-100">
             {activeInvites.map((inv) => {
@@ -85,7 +142,7 @@ export default async function PeoplePage({ params }) {
               const path = `/invite/${inv.token}`;
               return (
                 <li key={inv.id} className="flex flex-wrap items-center gap-3 py-3">
-                  <Badge tone={inv.role === "JUDGE" ? "amber" : "neutral"}>{inv.role === "JUDGE" ? "Judge" : "Contestant"}</Badge>
+                  <Badge tone={ROLE_TONES[inv.role] ?? "neutral"}>{roleLabel(inv.role)}</Badge>
                   <span className="min-w-0 flex-1 text-sm text-stone-700">
                     {inv.label || <span className="text-stone-400">No label</span>}
                     <code className="ml-2 hidden truncate text-xs text-stone-400 md:inline">{path}</code>
@@ -107,7 +164,7 @@ export default async function PeoplePage({ params }) {
                 return (
                   <li key={inv.id} className="flex items-center gap-3 py-2 text-stone-500">
                     <span className="flex-1">
-                      {inv.role === "JUDGE" ? "Judge" : "Contestant"}: {inv.label || "No label"}
+                      {roleLabel(inv.role)}: {inv.label || "No label"}
                     </span>
                     <Badge tone={state.tone}>{state.label}</Badge>
                   </li>
@@ -179,6 +236,64 @@ export default async function PeoplePage({ params }) {
       </Panel>
 
       <Panel
+        title="Judge sign-in with a PIN"
+        description="Judges don't need an email account. You give each judge a 6-digit PIN, and they sign in on their tablet with the event code."
+      >
+        {pageant.eventCode ? (
+          <div className="grid gap-4">
+            {pageantLock.locked && (
+              <Notice tone="red">
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="min-w-0 flex-1">
+                    PIN sign-in is locked for every judge after too many wrong PINs. It unlocks by itself in{" "}
+                    {minutesUntil(pageantLock.until, now)} minute{minutesUntil(pageantLock.until, now) === 1 ? "" : "s"}.
+                    Tablets already signed in aren&rsquo;t affected.
+                  </p>
+                  <PinUnlockButton action={unlock} label="Unlock PIN sign-in" />
+                </div>
+              </Notice>
+            )}
+            <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-stone-500">Event code</p>
+                <p className="font-mono text-4xl font-bold tracking-widest text-stone-900">
+                  {formatEventCode(pageant.eventCode)}
+                </p>
+              </div>
+              <div className="grid gap-1">
+                <p className="text-xs font-medium uppercase tracking-wide text-stone-500">Judges go to</p>
+                <PinJoinUrl />
+              </div>
+            </div>
+            <PinSignInControls
+              enabled
+              regenerateAction={regenerateEventCode.bind(null, id)}
+              disableAction={disablePinSignIn.bind(null, id)}
+            />
+          </div>
+        ) : (
+          <div className="grid gap-3 text-sm text-stone-700">
+            <p>
+              Turn this on to let judges sign in without an email account. You add each judge by name and get a
+              6-digit PIN to give them. On their tablet they go to <PinJoinUrl />, type the event code, pick their
+              name and enter their PIN.
+            </p>
+            <div>
+              <PinSignInControls enabled={false} enableAction={enablePinSignIn.bind(null, id)} />
+            </div>
+          </div>
+        )}
+        <div className="mt-6 border-t border-stone-100 pt-4">
+          <h3 className="font-medium text-stone-900">Add a judge with a PIN</h3>
+          <p className="mb-3 mt-0.5 text-sm text-stone-500">
+            You&rsquo;ll see their PIN once, right after you add them.
+            {!pageant.eventCode && " Adding a judge turns PIN sign-in on."}
+          </p>
+          <PinAddJudge action={addPinJudge.bind(null, id)} disabledReason={addJudgeBlocked} />
+        </div>
+      </Panel>
+
+      <Panel
         title={`Judges (${judges.length})`}
         description="Choose which divisions and categories each judge scores. Judges see only their own assignment on their tablet."
       >
@@ -209,12 +324,21 @@ export default async function PeoplePage({ params }) {
             {judges.map((j, index) => {
               const name = j.name || j.email || `Judge ${index + 1}`;
               const progress = judgeProgress(j, categories, roster, sectionsByJudge.get(j.id));
+              const pin = pinInfo.get(j.id);
               return (
                 <li key={j.id} className="py-4">
                   <div className="flex flex-wrap items-start gap-3">
                     <div className="min-w-0 flex-1">
                       <p className="font-medium text-stone-800">{name}</p>
-                      {j.email && <p className="text-xs text-stone-500">{j.email}</p>}
+                      {pin?.pinOnly ? (
+                        <p className="mt-0.5 flex flex-wrap gap-1.5">
+                          <Badge tone="plum">PIN sign-in</Badge>
+                          {!pin.hasPin && <Badge tone="amber">No PIN yet</Badge>}
+                          {pin.locked && <Badge tone="amber">Locked after wrong PINs</Badge>}
+                        </p>
+                      ) : (
+                        j.email && <p className="text-xs text-stone-500">{j.email}</p>
+                      )}
                       <p className="mt-1 text-sm text-stone-700">
                         <span className="text-stone-500">Scores: </span>
                         {describeAssignment(j, divisionList, assignable)}
@@ -245,9 +369,17 @@ export default async function PeoplePage({ params }) {
                     </div>
                     <RemoveButton
                       action={removeJudge.bind(null, id, j.id)}
-                      confirm={`Remove ${name} as a judge? Their scores and feedback will be deleted. This is recorded in the change log.`}
+                      confirm={`Remove ${name} as a judge? Their scores and feedback will be deleted${
+                        pin?.pinOnly ? " and their tablet will be signed out" : ""
+                      }. This is recorded in the change log.`}
                     />
                   </div>
+                  {pin?.pinOnly && (
+                    <div className="mt-2 flex flex-wrap items-start gap-2">
+                      {pin.locked && <PinUnlockButton action={unlock} judgeId={j.id} />}
+                      <PinReset action={resetJudgePin.bind(null, id, j.id)} name={name} />
+                    </div>
+                  )}
                   <JudgeAssignmentEditor
                     action={setJudgeAssignment.bind(null, id, j.id)}
                     judge={{
@@ -267,9 +399,11 @@ export default async function PeoplePage({ params }) {
             })}
           </ul>
         ) : (
-          <EmptyState title="No judges yet">Create a judge invite link above.</EmptyState>
+          <EmptyState title="No judges yet">Add a judge with a PIN above, or create a judge invite link.</EmptyState>
         )}
       </Panel>
+
+      <TabulatorsPanel pageantId={id} />
     </div>
   );
 }

@@ -45,6 +45,10 @@ const PEOPLE = [
   [null, "Harper Brooks", "2018-02-10", "Little Miss", [], ""],
 ];
 
+// Demo-only PIN sign-in details (the seed refuses to run in production).
+const DEMO_EVENT_CODE = "SUNST7";
+const DEMO_PIN = "246810";
+
 async function user(email, name, passwordHash) {
   return db.user.upsert({ where: { email }, update: {}, create: { email, name, passwordHash } });
 }
@@ -116,6 +120,7 @@ async function main() {
     user("judge1@example.com", "Jordan Judge", passwordHash),
     user("judge2@example.com", "Riley Reviewer", passwordHash),
   ]);
+  const tabulatorUser = await user("tabulator@example.com", "Taylor Tabulator", passwordHash);
   const contestantUsers = await Promise.all(
     PEOPLE.map(([email, name]) => (email ? user(email, name, passwordHash) : null)),
   );
@@ -126,6 +131,9 @@ async function main() {
   });
   // The demo invite token is unique across the database; free it if something else holds it.
   await db.invite.deleteMany({ where: { token: "demo-contestant-invite" } });
+  // PIN-only judge accounts belong to one pageant; drop any left behind by the pageant just deleted.
+  await db.user.deleteMany({ where: { email: null, judgeIn: { none: {} } } });
+  await db.pageant.updateMany({ where: { eventCode: DEMO_EVENT_CODE }, data: { eventCode: null } });
 
   const { pageant, events } = await createPageantFromTemplate(director.id);
   const divisionId = Object.fromEntries(pageant.ageGroups.map((g) => [g.name, g.id]));
@@ -210,6 +218,21 @@ async function main() {
   }
   await db.judge.updateMany({ where: { pageantId: pageant.id }, data: { lastSyncedAt: new Date() } });
 
+  // PIN sign-in (ROADMAP item 6): a judge with no email who signs in at /join with the event code and
+  // a PIN. Assigned to the last category only and hasn't scored yet.
+  await db.pageant.update({ where: { id: pageant.id }, data: { eventCode: DEMO_EVENT_CODE } });
+  const pinUser = await db.user.create({ data: { name: "Pat Panelist" } });
+  await db.judge.create({
+    data: {
+      pageantId: pageant.id,
+      userId: pinUser.id,
+      pinHash: await bcrypt.hash(DEMO_PIN, 10),
+      allCategories: false,
+      categories: { create: [{ eventId: compulsory[compulsory.length - 1].id }] },
+    },
+  });
+  await db.tabulator.create({ data: { pageantId: pageant.id, userId: tabulatorUser.id } });
+
   await db.invite.create({
     data: {
       pageantId: pageant.id,
@@ -227,6 +250,8 @@ async function main() {
   console.log(`  Director:    ${director.email}`);
   console.log(`  Judges:      ${judgeUsers.map((u) => u.email).join(", ")}`);
   console.log(`  Contestants: ${contestantUsers.filter(Boolean).map((u) => u.email).join(", ")}`);
+  console.log(`  Tabulator:   ${tabulatorUser.email}`);
+  console.log(`PIN judge Pat Panelist: go to /join, event code ${DEMO_EVENT_CODE}, PIN ${DEMO_PIN}`);
 }
 
 main()

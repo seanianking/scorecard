@@ -14,15 +14,18 @@ datasource db {
 
 model User {
   id           String   @id @default(cuid())
-  email        String   @unique
+  // Both null for judges who sign in with an event code and PIN (ROADMAP item 6); such a user
+  // belongs to exactly one Judge row and can't use the email sign-in.
+  email        String?  @unique
   name         String
-  passwordHash String
+  passwordHash String?
   createdAt    DateTime @default(now())
 
-  sessions      Session[]
-  directing     Pageant[]    @relation("PageantDirector")
-  contestantIn  Contestant[]
-  judgeIn       Judge[]
+  sessions     Session[]
+  directing    Pageant[]    @relation("PageantDirector")
+  contestantIn Contestant[]
+  judgeIn      Judge[]
+  tabulating   Tabulator[]
 }
 
 model Session {
@@ -38,41 +41,47 @@ model Session {
 }
 
 model Pageant {
-  id               String    @id @default(cuid())
-  name             String
-  description      String    @default("")
-  location         String    @default("")
-  eventDate        DateTime? // age eligibility is computed as of this date
-  status           String    @default("SETUP") // SETUP | REGISTRATION | JUDGING | COMPLETE
-  resultsPublished Boolean   @default(false)
-  requirePhoto     Boolean   @default(false) // contestants must upload a photo to register
+  id                 String    @id @default(cuid())
+  name               String
+  description        String    @default("")
+  location           String    @default("")
+  eventDate          DateTime? // age eligibility is computed as of this date
+  status             String    @default("SETUP") // SETUP | REGISTRATION | JUDGING | COMPLETE
+  resultsPublished   Boolean   @default(false)
+  requirePhoto       Boolean   @default(false) // contestants must upload a photo to register
   // Final sign-off of the results (ROADMAP item 4). Cleared if judging is reopened.
-  signedOffAt      DateTime?
-  signedOffById    String?
-  signedOffName    String    @default("") // name the director typed when signing off
-  template         String    @default("BLANK") // NATURAL | GLITZ | SCHOLARSHIP | BLANK (see src/lib/templates.js)
+  signedOffAt        DateTime?
+  signedOffById      String?
+  signedOffName      String    @default("") // name the director typed when signing off
+  template           String    @default("BLANK") // NATURAL | GLITZ | SCHOLARSHIP | BLANK (see src/lib/templates.js)
   // New categories start with this score range (see src/lib/scales.js).
-  defaultScaleMin  Float     @default(1)
-  defaultScaleMax  Float     @default(10)
-  defaultScaleStep Float     @default(0.1)
+  defaultScaleMin    Float     @default(1)
+  defaultScaleMax    Float     @default(10)
+  defaultScaleStep   Float     @default(0.1)
   // Tabulation (ROADMAP item 3). dropHighLow: with 3+ judges on a score, drop its highest and lowest.
   // tieBreakEventIds: JSON array of category ids, compared in order to separate tied contestants.
-  dropHighLow      Boolean   @default(false)
-  tieBreakEventIds String    @default("[]")
-  directorId       String
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  dropHighLow        Boolean   @default(false)
+  tieBreakEventIds   String    @default("[]")
+  // PIN sign-in for judges (ROADMAP item 6). eventCode is what judges type at /join; null = off.
+  // pinFailuresResetAt: failed attempts before this time no longer count toward the pageant-wide lockout.
+  eventCode          String?   @unique
+  pinFailuresResetAt DateTime?
+  directorId         String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  director    User         @relation("PageantDirector", fields: [directorId], references: [id])
-  ageGroups   AgeGroup[]
-  questions   Question[]
+  director      User           @relation("PageantDirector", fields: [directorId], references: [id])
+  ageGroups     AgeGroup[]
+  questions     Question[]
   events        Event[]
   quickComments QuickComment[]
   invites       Invite[]
-  contestants Contestant[]
-  judges      Judge[]
+  contestants   Contestant[]
+  judges        Judge[]
   auditEntries  AuditEntry[]
   awards        Award[]
+  tabulators    Tabulator[]
+  pinAttempts   PinAttempt[]
 
   @@index([directorId])
 }
@@ -214,7 +223,7 @@ model Criterion {
 model Invite {
   id        String    @id @default(cuid())
   pageantId String
-  role      String    // CONTESTANT | JUDGE
+  role      String // CONTESTANT | JUDGE
   label     String    @default("") // who it's for, e.g. an email or name; informational only
   token     String    @unique
   singleUse Boolean   @default(true)
@@ -235,12 +244,12 @@ model Contestant {
   displayName      String    @default("")
   dateOfBirth      DateTime?
   contestantNumber Int?
-  photoKey         String?   // filename in UPLOAD_DIR; served only via /api/photos/[contestantId]
+  photoKey         String? // filename in UPLOAD_DIR; served only via /api/photos/[contestantId]
   photoUpdatedAt   DateTime? // cache-busting version for the photo URL
   registeredAt     DateTime? // null until the registration form is submitted
   createdAt        DateTime  @default(now())
 
-  pageant  Pageant    @relation(fields: [pageantId], references: [id], onDelete: Cascade)
+  pageant        Pageant           @relation(fields: [pageantId], references: [id], onDelete: Cascade)
   user           User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
   ageGroup       AgeGroup?         @relation(fields: [ageGroupId], references: [id], onDelete: SetNull)
   answers        Answer[]
@@ -279,17 +288,21 @@ model Answer {
 }
 
 model Judge {
-  id        String   @id @default(cuid())
-  pageantId String
-  userId       String
-  lastSyncedAt DateTime? // last time this judge's tablet sent scores successfully
+  id                 String    @id @default(cuid())
+  pageantId          String
+  userId             String
+  lastSyncedAt       DateTime? // last time this judge's tablet sent scores successfully
   // What this judge scores (ROADMAP item 5). false = only the divisions/categories linked below.
-  allDivisions  Boolean   @default(true)
-  allCategories Boolean   @default(true)
+  allDivisions       Boolean   @default(true)
+  allCategories      Boolean   @default(true)
   // Set when the judge submits a complete sheet; their scores are then locked until the director
   // reopens them (ROADMAP item 4).
-  submittedAt  DateTime?
-  createdAt    DateTime  @default(now())
+  submittedAt        DateTime?
+  // PIN sign-in (ROADMAP item 6), only for judges whose user has no email. bcrypt hash; the PIN itself
+  // is shown to the director once. pinFailuresResetAt: earlier failed attempts no longer count.
+  pinHash            String?
+  pinFailuresResetAt DateTime?
+  createdAt          DateTime  @default(now())
 
   pageant        Pageant         @relation(fields: [pageantId], references: [id], onDelete: Cascade)
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -298,6 +311,7 @@ model Judge {
   checklistTicks ChecklistTick[]
   divisions      JudgeAgeGroup[]
   categories     JudgeEvent[]
+  pinAttempts    PinAttempt[]
 
   @@unique([pageantId, userId])
 }
@@ -413,4 +427,35 @@ model AwardAgeGroup {
 
   @@id([awardId, ageGroupId])
   @@index([ageGroupId])
+}
+
+// Read-only results staff (ROADMAP item 6): sees Scoring, Results, Print & export and the Change log,
+// but can't change setup, people or results. Joins through a TABULATOR invite.
+model Tabulator {
+  id        String   @id @default(cuid())
+  pageantId String
+  userId    String
+  createdAt DateTime @default(now())
+
+  pageant Pageant @relation(fields: [pageantId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([pageantId, userId])
+  @@index([userId])
+}
+
+// Every PIN sign-in attempt, for lockouts (src/lib/pin.js) and the record. judgeId is null when the
+// attempt named no valid judge.
+model PinAttempt {
+  id        String   @id @default(cuid())
+  pageantId String
+  judgeId   String?
+  success   Boolean
+  createdAt DateTime @default(now())
+
+  pageant Pageant @relation(fields: [pageantId], references: [id], onDelete: Cascade)
+  judge   Judge?  @relation(fields: [judgeId], references: [id], onDelete: Cascade)
+
+  @@index([pageantId, createdAt])
+  @@index([judgeId, createdAt])
 }

@@ -6,14 +6,20 @@ import { appliesToDivision } from "@/lib/sheet";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Checkbox, Field, Input, Select } from "@/components/ui";
 
-export function CreateInvite({ action }) {
+const shortRole = (label) => label.replace(/\s*\(.*\)$/, "");
+
+/** roles: INVITE_ROLES ({ CONTESTANT: "Contestant", JUDGE: "Judge", TABULATOR: "Tabulator (…)" }). */
+export function CreateInvite({ action, roles = { CONTESTANT: "Contestant", JUDGE: "Judge" } }) {
   const [role, setRole] = useState("CONTESTANT");
   return (
     <ActionForm action={action} resetOnSuccess className="flex flex-wrap items-end gap-3">
       <Field label="Role" className="w-40">
         <Select name="role" value={role} onChange={(e) => setRole(e.target.value)}>
-          <option value="CONTESTANT">Contestant</option>
-          <option value="JUDGE">Judge</option>
+          {Object.entries(roles).map(([value, label]) => (
+            <option key={value} value={value}>
+              {shortRole(label)}
+            </option>
+          ))}
         </Select>
       </Field>
       <Field label="For (optional)" className="min-w-48 flex-1">
@@ -23,10 +29,16 @@ export function CreateInvite({ action }) {
         {role === "CONTESTANT" ? (
           <Checkbox name="singleUse" label="Single use" defaultChecked />
         ) : (
-          <span className="text-xs text-stone-500">Judge links are always single use</span>
+          <span className="text-xs text-stone-500">{shortRole(roles[role] ?? "Judge")} links are always single use</span>
         )}
       </div>
       <SubmitButton>Create invite link</SubmitButton>
+      {role === "TABULATOR" && (
+        <p className="basis-full text-xs text-stone-500">
+          A tabulator sees the Scoring grid, Results, Print &amp; export and the Change log, but can&rsquo;t change setup,
+          people or results. They need an email account.
+        </p>
+      )}
     </ActionForm>
   );
 }
