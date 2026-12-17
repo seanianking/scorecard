@@ -30,6 +30,8 @@ export const AUDIT = {
   PIN_LOCKOUT_CLEARED: "PIN sign-in lock lifted",
   TABULATOR_ADDED: "Tabulator added",
   TABULATOR_REMOVED: "Tabulator removed",
+  SCORES_IMPORTED: "Scores imported from a tablet",
+  TABLET_UNLOCK_CODE_CHANGED: "Tablet unlock code changed",
 };
 
 /**

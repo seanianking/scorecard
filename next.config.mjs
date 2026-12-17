@@ -6,8 +6,16 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   // Invite links carry tokens in the URL; never leak them via the Referer header.
   { key: "Referrer-Policy", value: "no-referrer" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
 ];
+
+// The camera (ROADMAP item 10): the director or tabulator scans a tablet's QR codes on the Scoring tab.
+// Permissions-Policy is fixed when a document first loads and in-app navigation keeps that document,
+// so the staff side (dashboard, manage, sign-in, invites) allows it for this site; the judge,
+// contestant and PIN sign-in pages, which never need it, keep it off. Exactly one rule sets
+// Permissions-Policy on any path, so which rule wins never matters.
+const noDevices = "camera=(), microphone=(), geolocation=()";
+const cameraForScanning = "camera=(self), microphone=(), geolocation=()";
+const NO_CAMERA_SECTIONS = "judge|compete|join";
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -20,7 +28,14 @@ const nextConfig = {
     serverActions: { bodySizeLimit: "11mb" },
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      {
+        source: `/:path((?!(?:${NO_CAMERA_SECTIONS})(?:/|$)).*)`,
+        headers: [{ key: "Permissions-Policy", value: cameraForScanning }],
+      },
+      { source: `/:section(${NO_CAMERA_SECTIONS})/:rest*`, headers: [{ key: "Permissions-Policy", value: noDevices }] },
+    ];
   },
 };
 

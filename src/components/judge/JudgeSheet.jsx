@@ -10,6 +10,7 @@ import Link from "next/link";
 import CategorySection from "@/components/judge/CategorySection";
 import ContestantPhoto from "@/components/ContestantPhoto";
 import SyncStatus from "@/components/judge/SyncStatus";
+import TransferExport from "@/components/judge/TransferExport";
 import { useSheetSync } from "@/components/judge/useSheetSync";
 import { missingScores } from "@/lib/assignments";
 import { categoriesForContestant, scoresContestantIn, sectionStatus, sheetTotal } from "@/lib/sheet";
@@ -39,6 +40,9 @@ function contestantStatus(contestant, events, sections) {
 export default function JudgeSheet({
   pageant,
   judgeName,
+  userId,
+  judgeId,
+  transferKey,
   storagePrefix,
   parkedPrefix,
   divisions,
@@ -78,6 +82,15 @@ export default function JudgeSheet({
     roster,
     serverNow,
   });
+
+  // Offer the no-internet transfer once changes are stuck on the tablet, and keep offering it until
+  // everything has reached the server (a retry briefly shows "Saving…" and mustn't close it).
+  const stuck = sync.status.pending > 0 && !["saved", "saving", "waiting"].includes(sync.status.state);
+  const [showTransfer, setShowTransfer] = useState(false);
+  useEffect(() => {
+    if (stuck) setShowTransfer(true);
+    else if (sync.status.pending === 0 && sync.status.state === "saved") setShowTransfer(false);
+  }, [stuck, sync.status.pending, sync.status.state]);
   const { sections } = sync;
   const allScored = useMemo(
     () => knownKeys.size > 0 && events.some((e) => e.criteria.length > 0) && missingScores(WHOLE_SHEET, events, contestants, sections).length === 0,
@@ -233,13 +246,37 @@ export default function JudgeSheet({
           The director changed the contestant list or categories since this sheet opened.
           <button
             type="button"
-            onClick={() => window.location.reload()}
+            onClick={() => {
+              // Tells lock mode this reload is on purpose, so it doesn't ask "Leave this page?".
+              document.documentElement.dataset.reloading = "1";
+              window.location.reload();
+            }}
             className="min-h-11 rounded-md bg-white px-3 font-medium text-amber-900 underline"
           >
             Refresh the sheet
           </button>
           <span className="text-xs opacity-80">Your changes on this tablet are kept.</span>
         </p>
+      )}
+      {/* No internet for a while: hand the unsent changes over as QR codes or a file (ROADMAP item 10).
+          Built here rather than linked, because another page can't load while the connection is down.
+          It stays put while retries come and go, so QR codes being scanned don't vanish. */}
+      {transferKey !== undefined && showTransfer && (
+        <details className="rounded-lg border border-amber-300 bg-white">
+          <summary className="flex min-h-11 cursor-pointer items-center px-4 text-sm font-medium text-amber-900">
+            No internet? Send these changes to the tabulator with QR codes or a file
+          </summary>
+          <div className="border-t border-amber-200 p-4">
+            <TransferExport
+              pageantId={pageant.id}
+              judgeId={judgeId}
+              judgeName={judgeName}
+              userId={userId}
+              transferKey={transferKey}
+              getStore={sync.getStore}
+            />
+          </div>
+        </details>
       )}
       {sync.notice && (
         <p role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">

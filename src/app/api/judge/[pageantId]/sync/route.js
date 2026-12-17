@@ -17,24 +17,10 @@ import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { saveSections, SheetLocked } from "@/lib/sheet-store";
 import { MAX_BATCH } from "@/lib/sheet-sync";
+import { SyncEntry } from "@/lib/sync-schema";
 
 const MAX_BODY_BYTES = 1_000_000;
-const id = z.string().min(1).max(64);
-
-const Body = z.object({
-  entries: z
-    .array(
-      z.object({
-        contestantId: id,
-        eventId: id,
-        version: z.number().int().positive().max(8.64e15),
-        scores: z.array(z.object({ criterionId: id, value: z.number().finite().nullable() })).max(50),
-        ticks: z.array(id).max(200),
-        comment: z.string().max(10_000),
-      }),
-    )
-    .max(MAX_BATCH),
-});
+const Body = z.object({ entries: z.array(SyncEntry).max(MAX_BATCH) });
 
 function reply(body, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });

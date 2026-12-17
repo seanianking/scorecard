@@ -44,3 +44,14 @@ body {
     padding: 1px 3px;
   }
 }
+
+/* Judge lock mode (ROADMAP item 9): while a judge tablet is locked, hide the site header and anything
+   marked data-hide-when-locked, and stop the page bouncing or pull-to-refresh on a stray swipe. */
+html[data-locked="1"] [data-app-header],
+html[data-locked="1"] [data-hide-when-locked] {
+  display: none !important;
+}
+html[data-locked="1"],
+html[data-locked="1"] body {
+  overscroll-behavior: none;
+}

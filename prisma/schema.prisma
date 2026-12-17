@@ -66,6 +66,9 @@ model Pageant {
   // pinFailuresResetAt: failed attempts before this time no longer count toward the pageant-wide lockout.
   eventCode          String?   @unique
   pinFailuresResetAt DateTime?
+  // Director's code that unlocks any judge tablet left in lock mode (ROADMAP item 9). Only a hash of
+  // it is sent to tablets; it gives no other access.
+  tabletUnlockCode   String?
   directorId         String
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
@@ -302,6 +305,9 @@ model Judge {
   // is shown to the director once. pinFailuresResetAt: earlier failed attempts no longer count.
   pinHash            String?
   pinFailuresResetAt DateTime?
+  // Signs offline score transfers from this judge's tablet (ROADMAP item 10; src/lib/transfer.js).
+  // Random, created the first time the judge opens their sheet; sent only to that judge's tablet.
+  transferKey        String?
   createdAt          DateTime  @default(now())
 
   pageant        Pageant         @relation(fields: [pageantId], references: [id], onDelete: Cascade)
